@@ -6,7 +6,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-green?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
-![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-M3%20Expressive-4285F4?logo=jetpackcompose&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
 ![Room](https://img.shields.io/badge/Database-Room%20SQLite-4CAF50)
 ![License](https://img.shields.io/badge/License-CC%20BY--NC%204.0-red)
 ![Network](https://img.shields.io/badge/Network-0%20Internet%20Permission-success)
@@ -28,9 +28,9 @@ For those used to keeping accounts and passwords in note-taking apps, seeing eve
 
 **La Clave** was born from a straightforward idea: to create a personal password manager that is **strictly offline, fast to search, and robustly encrypted**.
 
-Starting from v1.2.0, the entire app has left WebView behind and been rewritten from the ground up as a pure-native application using **Kotlin + Jetpack Compose**. Not only does this lower memory usage and improve startup speed and touch responsiveness, it also opens up cleaner extensibility for future system-level upgrades.
-
 **No cloud sync. No background telemetry. Your data stays strictly visible to you alone.**
+
+Starting from v1.2.0, the entire app has left WebView behind and been rewritten from the ground up as a pure-native application using **Kotlin + Jetpack Compose**. Not only does this lower memory usage and improve startup speed and touch responsiveness, it also opens up cleaner extensibility for future system-level upgrades.
 
 ---
 
@@ -81,7 +81,7 @@ The following is a transparent overview of all permissions declared in La Clave'
 ## Tech Stack
 
 * **Language & Concurrency**: Kotlin + Coroutines / StateFlow
-* **Native Declarative UI**: Jetpack Compose + Material 3 Expressive
+* **Native Declarative UI**: Jetpack Compose + Material 3
 * **Local Persistence**: Room SQLite (column-level encrypted storage) + Jetpack DataStore
 * **Cryptography & Local Sandbox**:
   * Vault payload encryption: Native `javax.crypto` industry-grade **AES-256-GCM**

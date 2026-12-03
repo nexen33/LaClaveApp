@@ -6,7 +6,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-green?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
-![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-M3%20Expressive-4285F4?logo=jetpackcompose&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
 ![Room](https://img.shields.io/badge/Database-Room%20SQLite-4CAF50)
 ![License](https://img.shields.io/badge/License-CC%20BY--NC%204.0-red)
 ![Network](https://img.shields.io/badge/Network-0%20Internet%20Permission-success)
@@ -28,9 +28,9 @@
 
 **La Clave** 诞生于一个纯粹的想法：做一个**绝对离线、搜索便捷、安全加密**的个人密码管理器。
 
-从 v1.2.0 开始，整个 App 已经彻底摆脱 WebView，用 **Kotlin + Jetpack Compose** 从头重写成纯原生应用。不仅内存占用降了下来、开屏和滑动跟手度得到提升，也为后续升级提供更多的底层扩展可能。
-
 **没有云端同步，没有后台偷跑请求。你的数据，永远只有你能看见。**
+
+从 v1.2.0 开始，整个 App 已经彻底摆脱 WebView，用 **Kotlin + Jetpack Compose** 从头重写成纯原生应用。不仅内存占用降了下来、开屏和滑动跟手度得到提升，也为后续升级提供更多的底层扩展可能。
 
 ---
 
@@ -81,7 +81,7 @@
 ## 技术栈
 
 * **语言与并发**：Kotlin + Coroutines / StateFlow
-* **原生声明式 UI**：Jetpack Compose + Material 3 Expressive
+* **原生声明式 UI**：Jetpack Compose + Material 3
 * **本地持久化**：Room SQLite（列级加密存储）+ Jetpack DataStore
 * **密码学与安全**：
   * 数据加密：原生 `javax.crypto` 工业级 **AES-256-GCM**
