@@ -5,17 +5,17 @@
 # 🗝️ La Clave | Local Offline Password Manager App
 
 ![Platform](https://img.shields.io/badge/Platform-Android-green?logo=android&logoColor=white)
-![Capacitor](https://img.shields.io/badge/Capacitor-v8-blue)
-![React](https://img.shields.io/badge/React-v19-cyan?logo=react&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-v5.9-blue?logo=typescript&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-M3%20Expressive-4285F4?logo=jetpackcompose&logoColor=white)
+![Room](https://img.shields.io/badge/Database-Room%20SQLite-4CAF50)
 ![License](https://img.shields.io/badge/License-CC%20BY--NC%204.0-red)
 ![Network](https://img.shields.io/badge/Network-0%20Internet%20Permission-success)
-![Version](https://img.shields.io/badge/Version-v1.1.5-blue)
+![Version](https://img.shields.io/badge/Version-v1.2.0-blue)
 
-> *"Deine Passwörter. Sicher verwahrt."*
+> *"Salted. Hashed. Locked."*
 
 <p align="center">
-  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.1.5/La.Clave_v1.1.5_release.apk">
+  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.2.0/La.Clave_v1.2.0_release.apk">
     <img src="https://img.shields.io/badge/Download_LaClave_Latest_APK-blue?style=forthebadge" height="60">
   </a>
 </p>
@@ -28,6 +28,8 @@ For those used to keeping accounts and passwords in note-taking apps, seeing eve
 
 **La Clave** was born from a straightforward idea: to create a personal password manager that is **strictly offline, fast to search, and robustly encrypted**.
 
+Starting from v1.2.0, the entire app has left WebView behind and been rewritten from the ground up as a pure-native application using **Kotlin + Jetpack Compose**. Not only does this lower memory usage and improve startup speed and touch responsiveness, it also opens up cleaner extensibility for future system-level upgrades.
+
 **No cloud sync. No background telemetry. Your data stays strictly visible to you alone.**
 
 ---
@@ -35,10 +37,10 @@ For those used to keeping accounts and passwords in note-taking apps, seeing eve
 ## Core Features & Security Philosophy
 
 ### 🛡️ 1. Local Storage with Hardware-Backed Encryption
-* **Zero Internet Permission**: The `android.permission.INTERNET` manifest declaration is completely stripped out. Even vector icons (Material Icons v145) and fonts are packaged 100% locally. The codebase physically lacks the capability to make any network requests.
-* **Hardware Keystore Envelope Encryption**: Credentials are encrypted using industry-standard **AES-256-GCM** inside the local sandbox. The encryption key is shielded by Android's hardware security module (Android Keystore / StrongBox).
+* **Zero Internet Permission**: The `android.permission.INTERNET` manifest declaration is completely stripped out. All fonts and icon assets are packaged 100% locally. The codebase physically lacks the capability to make any network requests.
+* **Hardware Keystore Envelope Encryption + Room Column Encryption**: Accounts, passwords, and notes are encrypted per column using industry-standard **AES-256-GCM** inside a local Room database, with the master key tightly shielded by Android's hardware security module (Android Keystore / StrongBox).
 * **Anti-Brute-Force Hardening**: Master PIN derivation employs 600,000 rounds of PBKDF2-HMAC-SHA256 with discrete salting and constant-time string comparison, mitigating offline rainbow table attacks and timing side-channel leaks.
-* **Offline Encrypted Backups**: Allows fully encrypted export of your vault as an offline backup file for seamless restoration across devices, with built-in backward compatibility for legacy backup formats.
+* **Dedicated `.laclave` Local Encrypted Backups**: Supports full-vault encrypted export into the dedicated `.laclave` format (automatically performing an in-memory self-decryption check before writing to disk to prevent corrupted exports), while remaining 100% backward compatible with legacy `.txt` backups.
 
 ### 👁️ 2. Comprehensive Anti-Snooping Protections
 * **Intelligent Lifecycle Shielding**: Auto-locks after 40 seconds of inactivity in standard views (thoughtfully extended to 60 seconds when creating a new password). After locking, the app cleanly exits after 10 seconds of further inactivity. Leaving the app to the background for more than 8 seconds instantly re-locks the vault, guarding against unauthorized glances when lending your phone.
@@ -47,16 +49,18 @@ For those used to keeping accounts and passwords in note-taking apps, seeing eve
 * **Sensitive Clipboard Auto-Purge**: Copying credentials sets the Android 13+ system-level sensitive content flag (preventing rogue third-party IMEs from scraping) and triggers an underlying 60-second hardware delay timer for automatic memory wipe.
 * **Granular Password Copy Permissions**: Supports quick one-tap plain-text copying within search results and vault cards, with an optional toggle in Settings to disable this feature at will.
 
-### 🚀 3. Effortless Entry & Import
+### 🚀 3. Effortless Search, Entry & Import
+* **6-Tier Smart Tokenized Search**: Supports prefix matching, letter-priority ranking, multi-word unordered matching, and even glued-word splitting, while automatically adapting the displayed result count to your screen height.
 * **Smart Clipboard Extraction**: Migrating from old notes or text snippets? Simply copy paragraph-structured text (formatted as Title / Account / Password / Extra notes), tap "Smart Convert from Clipboard", and the built-in regex engine will parse the fields for one-tap batch import.
-* **Smart Local Backup Discovery**: Tapping "Restore Vault" automatically scans your dedicated backup directory and surfaces the latest file for quick selection, while still offering the standard system file picker to choose from any custom location.
+* **Smart Local Backup Discovery**: Tapping "Restore Vault" automatically scans your dedicated backup directory for the latest `.laclave` or legacy `.txt` backup file, while still offering the standard system file picker to choose from any custom location.
 
 ### 🎨 4. Not Just Secure, but Effortlessly Elegant
 * **Fluid Physical Motion & Tactile Feel**: Physics-driven spring drawers, seamless dark/light mode following system preferences, modern frosted glass card aesthetics, and edge-to-edge immersive status bars.
 * **Vibrant Category Tagging**: Automatically assigns vibrant color accents to every category and vault card, ditching the dull, spreadsheet-like feel of legacy password managers.
 * **Gesture-Driven Drawers**: Password creation and editing drawers glide upward to open and respond with natural elastic rebound when swiped down.
-* **Independent Font Size Scaling**: Offers a 3-tier dynamic typography toggle ("Shrink / Standard / Enlarge") in Settings to accommodate different visual preferences and screen sizes.
-* **Seamless Biometrics**: Supports native fingerprint / facial recognition for lightning-fast, secure app unlock.
+* **Independent Font Size Scaling**: Offers a 3-tier dynamic typography toggle ("Shrink / Standard / Enlarge") in Settings paired with 392dp adaptive viewport scaling to accommodate different visual preferences and screen sizes.
+* **Seamless Biometrics**: Supports native fingerprint / facial recognition for lightning-fast, secure app unlock with automatic hardware capability detection.
+* **Quick Jump to Releases**: Double-tapping the Logo inside the "About" dialog launches your default browser or GitHub app straight to the project's GitHub Releases page to check for updates (pure external intent jump; the app itself remains zero-network).
 
 ---
 
@@ -68,7 +72,7 @@ The following is a transparent overview of all permissions declared in La Clave'
 | :--- | :---: | :--- |
 | **Internet Access** (`INTERNET`) | **❌ Physically Stripped** | **Not declared at all**. Hard-blocked at the OS level. Even if malicious code were somehow injected, the operating system directly prohibits any network communication. |
 | **Biometric Authentication** (`USE_BIOMETRIC`) | **Declared** | Invokes the system-level fingerprint or face authentication sensor for fast unlock. Biometric credentials remain strictly within the device's secure hardware enclave and are inaccessible to the app. |
-| **Read External Storage** (`READ_EXTERNAL_STORAGE`) | **Declared** | Used when the user explicitly triggers "Restore Vault" to select previously exported encrypted backup files from the local filesystem. |
+| **Read External Storage** (`READ_EXTERNAL_STORAGE`) | **Conditional** (maxSdkVersion 32) | Only used on Android 12 and below to auto-scan encrypted backups in `Documents/LaClave`; on Android 13 and above, system Scoped Storage and the system file picker manage this without requesting the permission. |
 | **Write External Storage** (`WRITE_EXTERNAL_STORAGE`) | **Conditional** (maxSdkVersion 32) | Only used on Android 12 and below to save exported encrypted backups into the `Documents/LaClave` directory; on Android 13 and above, system Scoped Storage automatically manages this and this permission is neither requested nor active. |
 | **System Cloud Backup** (`allowBackup="false"`) | **❌ Force Disabled** | Hard-disables Android cloud backup and ADB backup in the manifest, preventing the operating system from silently uploading local sandbox data to third-party cloud services. |
 
@@ -76,21 +80,22 @@ The following is a transparent overview of all permissions declared in La Clave'
 
 ## Tech Stack
 
-* **Frontend Core**: React 19 + TypeScript + Vite
-* **Container & Native Bridge**: Ionic Capacitor v8 + Android SDK 36 (Kotlin / Java)
+* **Language & Concurrency**: Kotlin + Coroutines / StateFlow
+* **Native Declarative UI**: Jetpack Compose + Material 3 Expressive
+* **Local Persistence**: Room SQLite (column-level encrypted storage) + Jetpack DataStore
 * **Cryptography & Local Sandbox**:
-  * Vault payload encryption: WebCrypto industry-grade **AES-256-GCM**
+  * Vault payload encryption: Native `javax.crypto` industry-grade **AES-256-GCM**
   * Key protection layer: Android hardware-backed keystore **Android Keystore / StrongBox**
   * PIN hardening: 600,000 rounds of **PBKDF2-HMAC-SHA256** with constant-time equality check
-  * Backward compatibility: Built-in read-only CryptoJS compatibility layer for seamless legacy backup migration
-* **Offline Assets & Fonts**: Full offline packaging of Material Icons (v145) vector font and Latin handwriting font
+  * Backward compatibility: Built-in compatibility decryption layer for seamless v1.1.x local data migration and legacy OpenSSL/CryptoJS `.txt` backup restoration
+* **Offline Assets & Fonts**: Full offline packaging of Compose Material Icons and custom brand typography
 
 ---
 
 ## How to Download, Install & Update
 
 ### 📥 First-Time Installation
-1. Navigate to the **[Releases](https://github.com/nexen33/LaClaveApp/releases)** page on the right side of this repository and download the latest `La.Clave_v1.1.5_release.apk` package.
+1. Navigate to the **[Releases](https://github.com/nexen33/LaClaveApp/releases)** page on the right side of this repository and download the latest `La.Clave_v1.2.0_release.apk` package.
 2. Open and install on your Android device. Since this app is independently signed and published without third-party app stores, your system might display an "Unknown app" warning—simply tap "More details" and select "Install anyway".
 
 ### 🔄 Seamless Upgrades

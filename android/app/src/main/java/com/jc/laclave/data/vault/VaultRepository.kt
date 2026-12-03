@@ -1,0 +1,124 @@
+package com.jc.laclave.data.vault
+
+import com.jc.laclave.core.crypto.AesGcmCipher
+import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.data.db.VaultCryptoMapper
+import com.jc.laclave.data.db.dao.VaultDao
+import com.jc.laclave.data.db.entities.CategoryEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * 加密密码库仓库：Mutex 串行化 Room 加密读写，锁屏即时清零内存 DEK 与明文缓存
+ */
+class VaultRepository(private val vaultDao: VaultDao) {
+
+    private val mutex = Mutex()
+    private var activeDek: ByteArray? = null
+
+    private val _notes = MutableStateFlow<List<PassNoteDto>>(emptyList())
+    val notes: StateFlow<List<PassNoteDto>> = _notes.asStateFlow()
+
+    suspend fun unlockWithDek(dekBytes: ByteArray): List<PassNoteDto> = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            AesGcmCipher.wipe(activeDek)
+            val copy = dekBytes.copyOf()
+            activeDek = copy
+
+            val entities = vaultDao.getActiveEntries()
+            val decrypted = entities.map { VaultCryptoMapper.toDto(it, copy) }
+            _notes.value = decrypted
+            decrypted
+        }
+    }
+
+    suspend fun lockAndWipeMemory() = mutex.withLock {
+        AesGcmCipher.wipe(activeDek)
+        activeDek = null
+        _notes.value = emptyList()
+    }
+
+    suspend fun upsertNote(note: PassNoteDto) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val dek = checkNotNull(activeDek) { "密码库处于锁定状态" }
+            val now = System.currentTimeMillis()
+            val catName = note.category.ifBlank { "未分类" }
+            val existingCat = vaultDao.getAllCategories().find { it.name == catName }
+            val catColor = note.color ?: existingCat?.colorHex ?: VibrantColors.PALETTE[0]
+            val normalizedNote = note.copy(category = catName, color = catColor, updatedAt = now)
+
+            vaultDao.saveCategoriesAndEntries(
+                categories = listOf(CategoryEntity(name = catName, colorHex = catColor, updatedAt = now)),
+                entries = listOf(VaultCryptoMapper.toEntity(normalizedNote, dek, now))
+            )
+
+            val updated = _notes.value.toMutableList()
+            val idx = updated.indexOfFirst { it.id == normalizedNote.id }
+            if (idx >= 0) updated[idx] = normalizedNote else updated.add(normalizedNote)
+            _notes.value = updated
+        }
+    }
+
+    suspend fun deleteNote(id: Long) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            checkNotNull(activeDek) { "密码库处于锁定状态" }
+            vaultDao.deleteEntryById(id)
+            vaultDao.pruneEmptyCategories()
+            _notes.value = _notes.value.filterNot { it.id == id }
+        }
+    }
+
+    suspend fun mergeImportedNotes(imported: List<PassNoteDto>) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val dek = checkNotNull(activeDek) { "密码库处于锁定状态" }
+            val merged = _notes.value.toMutableList()
+            for (item in imported) {
+                val idx = merged.indexOfFirst { it.id == item.id }
+                if (idx >= 0) merged[idx] = item else merged.add(item)
+            }
+            val now = System.currentTimeMillis()
+            val categories = VaultCryptoMapper.extractCategories(merged, now)
+            val entities = merged.map { VaultCryptoMapper.toEntity(it, dek, now) }
+            vaultDao.saveCategoriesAndEntries(categories, entities)
+            _notes.value = merged
+        }
+    }
+
+    suspend fun renameCategory(oldName: String, newName: String, newColorHex: String) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            checkNotNull(activeDek) { "密码库处于锁定状态" }
+            val cleanNew = newName.trim()
+            require(cleanNew.isNotEmpty()) { "分类名称不能为空" }
+            vaultDao.renameCategoryAndEntries(oldName, cleanNew, newColorHex, System.currentTimeMillis())
+            _notes.value = _notes.value.map { note ->
+                if (note.category == oldName) note.copy(category = cleanNew, color = newColorHex) else note
+            }
+        }
+    }
+
+    suspend fun reassignCategoryColors() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val dek = checkNotNull(activeDek) { "密码库处于锁定状态" }
+            val currentCats = _notes.value.map { it.category }.distinct()
+            val shuffled = VibrantColors.PALETTE.shuffled()
+            val colorMap = currentCats.mapIndexed { i, cat -> cat to shuffled[i % shuffled.size] }.toMap()
+
+            val updatedNotes = _notes.value.map { note ->
+                note.copy(color = colorMap[note.category] ?: note.color)
+            }
+            val now = System.currentTimeMillis()
+            val categories = colorMap.entries.mapIndexed { idx, (name, color) ->
+                CategoryEntity(name = name, colorHex = color, sortOrder = idx, updatedAt = now)
+            }
+            val entities = updatedNotes.map { VaultCryptoMapper.toEntity(it, dek, now) }
+            vaultDao.saveCategoriesAndEntries(categories, entities)
+            _notes.value = updatedNotes
+        }
+    }
+}
+

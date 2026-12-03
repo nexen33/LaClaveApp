@@ -5,17 +5,17 @@
 # 🗝️ La Clave | 本地离线密码管理器 App
 
 ![Platform](https://img.shields.io/badge/Platform-Android-green?logo=android&logoColor=white)
-![Capacitor](https://img.shields.io/badge/Capacitor-v8-blue)
-![React](https://img.shields.io/badge/React-v19-cyan?logo=react&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-v5.9-blue?logo=typescript&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-M3%20Expressive-4285F4?logo=jetpackcompose&logoColor=white)
+![Room](https://img.shields.io/badge/Database-Room%20SQLite-4CAF50)
 ![License](https://img.shields.io/badge/License-CC%20BY--NC%204.0-red)
 ![Network](https://img.shields.io/badge/Network-0%20Internet%20Permission-success)
-![Version](https://img.shields.io/badge/Version-v1.1.5-blue)
+![Version](https://img.shields.io/badge/Version-v1.2.0-blue)
 
-> *"Deine Passwörter. Sicher verwahrt."*
+> *"Salted. Hashed. Locked."*
 
 <p align="center">
-  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.1.5/La.Clave_v1.1.5_release.apk">
+  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.2.0/La.Clave_v1.2.0_release.apk">
     <img src="https://img.shields.io/badge/点击下载_LaClave_最新安装包-blue?style=forthebadge" height="60">
   </a>
 </p>
@@ -28,6 +28,8 @@
 
 **La Clave** 诞生于一个纯粹的想法：做一个**绝对离线、搜索便捷、安全加密**的个人密码管理器。
 
+从 v1.2.0 开始，整个 App 已经彻底摆脱 WebView，用 **Kotlin + Jetpack Compose** 从头重写成纯原生应用。不仅内存占用降了下来、开屏和滑动跟手度得到提升，也为后续升级提供更多的底层扩展可能。
+
 **没有云端同步，没有后台偷跑请求。你的数据，永远只有你能看见。**
 
 ---
@@ -35,10 +37,10 @@
 ## 核心功能与安全理念
 
 ### 🛡️ 1. 本地存储，硬件加密
-* **0 联网权限**：系统清单中彻底移除了 `android.permission.INTERNET`，连矢量图标（Material Icons v145）和字体都全量本地离线打包，代码底层完全不具备任何联网能力。
-* **硬件级信封加密**：账号密码采用工业级 **AES-256-GCM** 加密存储在本地沙盒中，密钥由底层硬件安全模块（Android Keystore / StrongBox）严密保护。
-* **抗暴力破解**：访问 PIN 码采用 600,000 轮 PBKDF2-HMAC-SHA256 离散加盐哈希运算，配合恒定时间比对，杜绝离线彩虹表破解与时序侧信道风险。
-* **离线加密备份**：支持将密码本全量加密导出为离线备份文件，更换手机时可无缝还原，并向下兼容历史版本备份。
+* **0 联网权限**：系统清单里彻底砍掉了 `android.permission.INTERNET`，所有字体和图标资源全量本地打包，代码底层完全不具备任何联网能力。
+* **硬件级信封加密 + Room 列级加密**：账号、密码和备注按列独立用 **AES-256-GCM** 加密后存进本地 Room 数据库，主密钥由底层硬件安全模块（Android Keystore / StrongBox）严密包裹。
+* **抗暴力破解**：访问 PIN 码走 600,000 轮 PBKDF2-HMAC-SHA256 离散加盐哈希，配合恒定时间比对，防住离线彩虹表和时序侧信道探测。
+* **专属 `.laclave` 本地加密备份**：支持把密码本全量加密导出为 `.laclave` 专属格式文件（写盘前会在内存里先自解密核对一遍，防止手滑写坏），同时 100% 向下兼容老版本导出的 `.txt` 备份。
 
 ### 👁️ 2. 各种防窥探措施
 * **智能生命周期防护**：常规场景 40 秒无操作自动锁定（新建密码时自动延长至 60 秒），锁屏后 10 秒无操作自动退出 App；应用退到后台超过 8 秒即刻重新锁定，严防离开手机时信息泄露。
@@ -47,16 +49,18 @@
 * **敏感剪贴板自动清除**：复制密码时自动打上 Android 13+ 系统级敏感标记（防止输入法窃取），并在 60 秒后原生延时物理清空，用完即焚。
 * **可选密码复制权限**：在搜索结果和卡片中，支持明文状态下一键快速复制，亦可在设置中随时按需关闭。
 
-### 🚀 3. 便捷录入&导入
+### 🚀 3. 便捷搜索、录入与导入
+* **6 级智能分词检索**：搜索框支持前缀直出、字母优先、多词乱序全包含，连写粘连词也能拆分命中，还会按手机屏幕高度自动裁决展示条数。
 * **从剪贴板智能转换**：支持直接复制段落文本（段落顺序为标题/账号/密码/附加信息），点击「从剪贴板智能转换」，内置正则引擎自动解析字段，一键批量入库。
-* **智能本地备份定位**：点击「解密恢复密码本」时，优先在专属目录中自动搜寻并呈现最新的一份备份；若需恢复其他位置的备份，亦可调出系统文件选择器手动选取。
+* **智能本地备份定位**：点击「解密恢复密码本」时，优先在专属目录里自动搜寻最新的 `.laclave` 或历史 `.txt` 备份；也可以直接调出系统文件选择器手动挑文件。
 
 ### 🎨 4. 不仅安全，还很优雅
 * **丝滑物理动效与质感**：物理弹性抽屉、自适应系统深浅色切换、全局高质感卡片与沉浸式状态栏。
 * **分类色彩标签**：为每一个分组和仓库卡片自动分配活力色彩标签，告别传统密码管理器单调沉闷的表格质感。
 * **抽屉式新增与编辑**：编辑与详情抽屉支持丝滑上划调出、下划回弹收起，跟手自然。
-* **独立外观字号调节**：在设置中提供「缩小 / 标准 / 放大」三段式动态字号调节，兼顾不同视力需求与屏幕尺寸。
-* **无缝生物识别**：支持系统指纹/面容快速验证开屏，安全与速度兼得。
+* **独立外观字号调节**：在设置中提供「缩小 / 标准 / 放大」三段式动态字号调节，搭配 392dp 视口自适应缩放，兼顾不同视力需求与屏幕尺寸。
+* **无缝生物识别**：支持系统指纹/面容快速验证开屏，硬件能力自动识别，安全与速度兼得。
+* **快捷直达发布页**：在「关于」弹窗里双击 Logo，可以快捷唤起默认浏览器或者 Github App 直达项目仓库 GitHub Releases 页面检查更新（纯外链跳转，App 本身依然零网络权限）。
 
 ---
 
@@ -68,7 +72,7 @@
 | :--- | :---: | :--- |
 | **网络访问权限** (`INTERNET`) | **❌ 物理移除** | **彻底未声明**。从操作系统底层切断任何外网通道，即使被恶意代码注入也绝无发起任何网络请求的能力。 |
 | **生物识别权限** (`USE_BIOMETRIC`) | **已声明** | 用于调用系统级指纹或面容识别传感器，实现开屏极速解锁。生物识别数据完全由系统硬件保留，应用无权接触。 |
-| **存储读取权限** (`READ_EXTERNAL_STORAGE`) | **已声明** | 用于在用户主动点击「解密恢复密码本」时，从本地文件中选取已导出的加密备份文件。 |
+| **存储读取权限** (`READ_EXTERNAL_STORAGE`) | **条件声明** (maxSdkVersion 32) | 仅在 Android 12 及以下系统用于自动扫描 `Documents/LaClave` 中的加密备份；Android 13 及以上由系统分区存储与文件选择器接管，不再申请该权限。 |
 | **存储写入权限** (`WRITE_EXTERNAL_STORAGE`) | **条件声明** (maxSdkVersion 32) | 仅在 Android 12 及以下系统上用于将导出的加密备份文件写入 Documents/LaClave 目录；Android 13 及以上系统已全面由系统分区存储接管，该权限自动失效且不被请求。 |
 | **系统云备份** (`allowBackup="false"`) | **❌ 强制关闭** | 在应用配置中硬性禁用 Android 系统云端备份与 adb 备份，防止系统在后台静默将本地沙盒数据同步到第三方云端。 |
 
@@ -76,21 +80,22 @@
 
 ## 技术栈
 
-* **前端核心**: React 19 + TypeScript + Vite
-* **容器与原生桥接**: Ionic Capacitor v8 + Android SDK 36 (Kotlin / Java)
-* **密码学与本地沙盒**:
-  * 数据加密：WebCrypto 工业级 **AES-256-GCM**
+* **语言与并发**：Kotlin + Coroutines / StateFlow
+* **原生声明式 UI**：Jetpack Compose + Material 3 Expressive
+* **本地持久化**：Room SQLite（列级加密存储）+ Jetpack DataStore
+* **密码学与安全**：
+  * 数据加密：原生 `javax.crypto` 工业级 **AES-256-GCM**
   * 密钥保护层：Android 原生硬件密钥库 **Android Keystore / StrongBox**
   * PIN 密钥加固：600,000 轮 **PBKDF2-HMAC-SHA256** 与恒定时间比对
-  * 历史版本兼容：内置 CryptoJS 只读兼容解析层，老用户旧版备份平滑升级
-* **本地化与静态资源**: 本地矢量图标字体（Material Icons v145）与西文字体全量离线集成
+  * 历史版本兼容：内置兼容解密层，支持无感迁移老版本 v1.1.x 本地数据及恢复历史 OpenSSL/CryptoJS `.txt` 备份
+* **离线资源**：本地矢量图标（Compose Material Icons）与品牌字体全量离线打包
 
 ---
 
 ## 如何下载、安装与更新？
 
 ### 📥 首次安装
-1. 前往本仓库右侧的 **[Releases](https://github.com/nexen33/LaClaveApp/releases)** 页面，下载最新的 `La.Clave_v1.1.5_release.apk` 安装包。
+1. 前往本仓库右侧的 **[Releases](https://github.com/nexen33/LaClaveApp/releases)** 页面，下载最新的 `La.Clave_v1.2.0_release.apk` 安装包。
 2. 在 Android 手机上打开安装。由于本软件由个人独立开发者签名打包且未上架商业应用市场，安装时系统可能会弹出“未知来源应用”提示，请展开详情并点击“仍要安装”即可。
 
 ### 🔄 平滑升级

@@ -1,0 +1,161 @@
+package com.jc.laclave.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.jc.laclave.core.crypto.CryptoJson
+import com.jc.laclave.core.crypto.KeyWrapInfoDto
+import com.jc.laclave.core.crypto.LegacyPrefsSnapshot
+import com.jc.laclave.core.crypto.LockoutStateDto
+import com.jc.laclave.core.crypto.PinAuthRecordDto
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+
+private val Context.laClaveDataStore: DataStore<Preferences> by preferencesDataStore(name = "laclave_prefs")
+
+data class AppSettings(
+    val themeMode: String = "light",
+    val fontSizeMode: String = "standard",
+    val bioEnabled: Boolean = true,
+    val pinLength: Int = 4,
+    val fastCatEditEnabled: Boolean = true,
+    val allowPasswordCopy: Boolean = false,
+    val shuffleKeypadEnabled: Boolean = true,
+    val allowScreenshot: Boolean = false
+)
+
+/**
+ * Jetpack Preferences DataStore 仓库：持久化应用偏好、Keystore 信封元数据、PIN 哈希与防爆破状态
+ */
+class AppPreferencesRepo(context: Context) {
+
+    private val dataStore = context.applicationContext.laClaveDataStore
+
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val FONT_SIZE_MODE = stringPreferencesKey("font_size_mode")
+        val BIO_ENABLED = booleanPreferencesKey("bio_enabled")
+        val PIN_LENGTH = intPreferencesKey("pin_length")
+        val FAST_CAT_EDIT = booleanPreferencesKey("fast_cat_edit")
+        val ALLOW_PWD_COPY = booleanPreferencesKey("allow_pwd_copy")
+        val SHUFFLE_KEYPAD = booleanPreferencesKey("shuffle_keypad")
+        val ALLOW_SCREENSHOT = booleanPreferencesKey("allow_screenshot")
+
+        val KEY_WRAP_JSON = stringPreferencesKey("key_wrap_json")
+        val PIN_AUTH_JSON = stringPreferencesKey("pin_auth_json")
+        val LOCKOUT_JSON = stringPreferencesKey("lockout_json")
+        val NATIVE_MIGRATION_DONE = booleanPreferencesKey("native_migration_v2_done")
+    }
+
+    val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
+        AppSettings(
+            themeMode = prefs[Keys.THEME_MODE] ?: "light",
+            fontSizeMode = prefs[Keys.FONT_SIZE_MODE] ?: "standard",
+            bioEnabled = prefs[Keys.BIO_ENABLED] ?: true,
+            pinLength = prefs[Keys.PIN_LENGTH] ?: 4,
+            fastCatEditEnabled = prefs[Keys.FAST_CAT_EDIT] ?: true,
+            allowPasswordCopy = prefs[Keys.ALLOW_PWD_COPY] ?: false,
+            shuffleKeypadEnabled = prefs[Keys.SHUFFLE_KEYPAD] ?: true,
+            allowScreenshot = prefs[Keys.ALLOW_SCREENSHOT] ?: false
+        )
+    }
+
+    suspend fun isNativeMigrationDone(): Boolean =
+        dataStore.data.first()[Keys.NATIVE_MIGRATION_DONE] ?: false
+
+    suspend fun markNativeMigrationDone() {
+        dataStore.edit { it[Keys.NATIVE_MIGRATION_DONE] = true }
+    }
+
+    suspend fun getKeyWrap(): KeyWrapInfoDto? =
+        dataStore.data.first()[Keys.KEY_WRAP_JSON]?.let { raw ->
+            runCatching { CryptoJson.compact.decodeFromString<KeyWrapInfoDto>(raw) }.getOrNull()
+        }
+
+    suspend fun saveKeyWrap(keyWrap: KeyWrapInfoDto) {
+        dataStore.edit { it[Keys.KEY_WRAP_JSON] = CryptoJson.compact.encodeToString(keyWrap) }
+    }
+
+    suspend fun getPinAuth(): PinAuthRecordDto? =
+        dataStore.data.first()[Keys.PIN_AUTH_JSON]?.let { raw ->
+            runCatching { CryptoJson.compact.decodeFromString<PinAuthRecordDto>(raw) }.getOrNull()
+        }
+
+    suspend fun savePinAuth(record: PinAuthRecordDto) {
+        dataStore.edit { it[Keys.PIN_AUTH_JSON] = CryptoJson.compact.encodeToString(record) }
+    }
+
+    suspend fun getLockoutState(): LockoutStateDto =
+        dataStore.data.first()[Keys.LOCKOUT_JSON]?.let { raw ->
+            runCatching { CryptoJson.compact.decodeFromString<LockoutStateDto>(raw) }.getOrNull()
+        } ?: LockoutStateDto()
+
+    suspend fun saveLockoutState(state: LockoutStateDto) {
+        dataStore.edit { it[Keys.LOCKOUT_JSON] = CryptoJson.compact.encodeToString(state) }
+    }
+
+    data class PinVerifySnapshot(
+        val lockout: LockoutStateDto,
+        val pinAuth: PinAuthRecordDto?,
+        val keyWrap: KeyWrapInfoDto?
+    )
+
+    suspend fun getPinVerifySnapshot(): PinVerifySnapshot {
+        val prefs = dataStore.data.first()
+        val lockout = prefs[Keys.LOCKOUT_JSON]?.let { raw ->
+            runCatching { CryptoJson.compact.decodeFromString<LockoutStateDto>(raw) }.getOrNull()
+        } ?: LockoutStateDto()
+        val pinAuth = prefs[Keys.PIN_AUTH_JSON]?.let { raw ->
+            runCatching { CryptoJson.compact.decodeFromString<PinAuthRecordDto>(raw) }.getOrNull()
+        }
+        val keyWrap = prefs[Keys.KEY_WRAP_JSON]?.let { raw ->
+            runCatching { CryptoJson.compact.decodeFromString<KeyWrapInfoDto>(raw) }.getOrNull()
+        }
+        return PinVerifySnapshot(lockout, pinAuth, keyWrap)
+    }
+
+    suspend fun importLegacyPrefs(snapshot: LegacyPrefsSnapshot) {
+        dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = snapshot.themeMode
+            prefs[Keys.FONT_SIZE_MODE] = snapshot.fontSizeMode
+            prefs[Keys.BIO_ENABLED] = snapshot.bioEnabled
+            prefs[Keys.PIN_LENGTH] = snapshot.pinLength
+            prefs[Keys.FAST_CAT_EDIT] = snapshot.fastCatEditEnabled
+            prefs[Keys.ALLOW_PWD_COPY] = snapshot.allowPasswordCopy
+            prefs[Keys.SHUFFLE_KEYPAD] = snapshot.shuffleKeypadEnabled
+            prefs[Keys.ALLOW_SCREENSHOT] = snapshot.allowScreenshot
+        }
+    }
+
+    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        dataStore.edit { prefs ->
+            val current = AppSettings(
+                themeMode = prefs[Keys.THEME_MODE] ?: "light",
+                fontSizeMode = prefs[Keys.FONT_SIZE_MODE] ?: "standard",
+                bioEnabled = prefs[Keys.BIO_ENABLED] ?: true,
+                pinLength = prefs[Keys.PIN_LENGTH] ?: 4,
+                fastCatEditEnabled = prefs[Keys.FAST_CAT_EDIT] ?: true,
+                allowPasswordCopy = prefs[Keys.ALLOW_PWD_COPY] ?: false,
+                shuffleKeypadEnabled = prefs[Keys.SHUFFLE_KEYPAD] ?: true,
+                allowScreenshot = prefs[Keys.ALLOW_SCREENSHOT] ?: false
+            )
+            val updated = transform(current)
+            prefs[Keys.THEME_MODE] = updated.themeMode
+            prefs[Keys.FONT_SIZE_MODE] = updated.fontSizeMode
+            prefs[Keys.BIO_ENABLED] = updated.bioEnabled
+            prefs[Keys.PIN_LENGTH] = updated.pinLength
+            prefs[Keys.FAST_CAT_EDIT] = updated.fastCatEditEnabled
+            prefs[Keys.ALLOW_PWD_COPY] = updated.allowPasswordCopy
+            prefs[Keys.SHUFFLE_KEYPAD] = updated.shuffleKeypadEnabled
+            prefs[Keys.ALLOW_SCREENSHOT] = updated.allowScreenshot
+        }
+    }
+}
+
