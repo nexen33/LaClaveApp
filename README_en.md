@@ -62,6 +62,8 @@ Starting from v1.2.0, the entire app has left WebView behind and been rewritten 
 * **Seamless Biometrics**: Supports native fingerprint / facial recognition for lightning-fast, secure app unlock with automatic hardware capability detection.
 * **Quick Jump to Releases**: Double-tapping the Logo inside the "About" dialog launches your default browser or GitHub app straight to the project's GitHub Releases page to check for updates (pure external intent jump; the app itself remains zero-network).
 
+⚠️⚠️⚠️ **App default PIN Code:1234** ⚠️⚠️⚠️
+
 ---
 
 ## Permissions Transparency
