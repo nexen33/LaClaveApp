@@ -1,15 +1,12 @@
 package com.jc.laclave.ui.home
 
+import androidx.compose.ui.graphics.graphicsLayer
+
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,11 +20,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -36,8 +36,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.VpnKey
@@ -45,16 +48,21 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -86,6 +94,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.jc.laclave.core.autofill.VaultMatcher
 import com.jc.laclave.core.crypto.PassNoteDto
 import com.jc.laclave.ui.components.PassCardItem
 import com.jc.laclave.ui.components.jellyClickable
@@ -122,50 +131,7 @@ fun HomeSearchScreen(
 
     val trimmed = debouncedQuery.trim()
     val rawResults = remember(notes, trimmed) {
-        if (trimmed.isEmpty()) emptyList()
-        else {
-            val lower = trimmed.lowercase()
-            val titlePrefix = mutableListOf<PassNoteDto>()
-            val titleContains = mutableListOf<PassNoteDto>()
-            val accountPrefix = mutableListOf<PassNoteDto>()
-            val accountContains = mutableListOf<PassNoteDto>()
-            val smartTitleMultiToken = mutableListOf<PassNoteDto>()
-            val smartAccountMultiToken = mutableListOf<PassNoteDto>()
-            val smartTitleGlued = mutableListOf<PassNoteDto>()
-            val smartAccountGlued = mutableListOf<PassNoteDto>()
-            val queryTokens = tokenizeSearchText(lower)
-            val compactQuery = lower.replace(Regex("\\s+"), "")
-            notes.forEach { n ->
-                val t = n.title.lowercase()
-                val a = n.account.lowercase()
-                when {
-                    t.startsWith(lower) -> titlePrefix.add(n)
-                    t.contains(lower) -> titleContains.add(n)
-                    a.startsWith(lower) -> accountPrefix.add(n)
-                    a.contains(lower) -> accountContains.add(n)
-                    matchesAllTokens(t, queryTokens) -> smartTitleMultiToken.add(n)
-                    matchesAllTokens(a, queryTokens) -> smartAccountMultiToken.add(n)
-                    matchesGluedTokens(t, compactQuery) -> smartTitleGlued.add(n)
-                    matchesGluedTokens(a, compactQuery) -> smartAccountGlued.add(n)
-                }
-            }
-            val titleComparator = Comparator<PassNoteDto> { x, y ->
-                compareSearchRemainder(stripKeyword(x.title, lower), stripKeyword(y.title, lower))
-            }
-            val accountComparator = Comparator<PassNoteDto> { x, y ->
-                compareSearchRemainder(stripKeyword(x.account, lower), stripKeyword(y.account, lower))
-            }
-            titlePrefix.sortWith(titleComparator)
-            titleContains.sortWith(titleComparator)
-            accountPrefix.sortWith(accountComparator)
-            accountContains.sortWith(accountComparator)
-            smartTitleMultiToken.sortWith(titleComparator)
-            smartAccountMultiToken.sortWith(accountComparator)
-            smartTitleGlued.sortWith(titleComparator)
-            smartAccountGlued.sortWith(accountComparator)
-            titlePrefix + titleContains + accountPrefix + accountContains +
-                smartTitleMultiToken + smartAccountMultiToken + smartTitleGlued + smartAccountGlued
-        }
+        VaultMatcher.searchNotes(notes, trimmed)
     }
     var isClearingSearch by remember { mutableStateOf(false) }
     var lockedHeaderText by remember { mutableStateOf("") }
@@ -276,7 +242,7 @@ fun HomeSearchScreen(
                     text = lockedHeaderText,
                     fontSize = dimens.textSm,
                     fontWeight = LaClaveBoldWeight,
-                    color = Color(0xFF8E8E93),
+                    color = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93),
                     modifier = Modifier.padding(bottom = 20.dp)
                 )
             }
@@ -302,6 +268,7 @@ fun HomeSearchScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .zIndex(1f)
                             .heightIn(min = stackMinHeight)
                     ) {
                         results.forEachIndexed { index, note ->
@@ -345,7 +312,7 @@ fun HomeSearchScreen(
                                 onCopyPassword = onCopyPassword,
                                 onCopyExtraLine = onCopyExtraLine,
                                 modifier = Modifier
-                                    .zIndex(if (isExpanded) 200f else (10 + index).toFloat())
+                                    .zIndex((10 + index).toFloat())
                                     .offset(y = offsetY)
                                     .then(if (cardSingleOrExpanded) Modifier else Modifier.height(140.dp))
                                     .graphicsLayer {
@@ -363,11 +330,12 @@ fun HomeSearchScreen(
                             .padding(top = 10.dp, bottom = 160.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        val hintTextColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
                         Text(
                             text = "上划以取消搜索",
                             fontSize = dimens.textSm,
                             fontWeight = LaClaveBoldWeight,
-                            color = Color(0xFF8E8E93).copy(alpha = if (isClearingSearch) 0f else 0.6f),
+                            color = hintTextColor.copy(alpha = if (isClearingSearch) 0f else 0.6f),
                             modifier = Modifier.fillMaxWidth(),
                             textAlign = TextAlign.Center
                         )
@@ -377,7 +345,7 @@ fun HomeSearchScreen(
                                 text = "点按卡片以返回至搜索结果",
                                 fontSize = dimens.textSm,
                                 fontWeight = LaClaveBoldWeight,
-                                color = Color(0xFF8E8E93).copy(alpha = if (isClearingSearch) 0f else 0.6f),
+                                color = hintTextColor.copy(alpha = if (isClearingSearch) 0f else 0.6f),
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center
                             )
@@ -387,20 +355,55 @@ fun HomeSearchScreen(
             }
         }
 
-        // 底部悬浮搜索框：100% 不透明纯净白/暗底 + 柔和投影，随外层容器同步贴紧抽屉把手上方
-        val bottomClearance by animateDpAsState(
+        // 底部悬浮搜索框：退出输入法时严格保持在把手之上平顺跟随；仅在输入法弹起阶段叠加小幅度缓动落位
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val extraImeDp = with(density) {
+            (WindowInsets.ime.getBottom(density) - WindowInsets.navigationBars.getBottom(density))
+                .coerceAtLeast(0)
+                .toDp()
+        }
+        val isImeOpen = extraImeDp > 48.dp
+        val imeSettleOffsetDp = remember { androidx.compose.animation.core.Animatable(0f) }
+        var prevImeOpen by remember { androidx.compose.runtime.mutableStateOf(isImeOpen) }
+        androidx.compose.runtime.LaunchedEffect(isImeOpen) {
+            if (isImeOpen && !prevImeOpen) {
+                imeSettleOffsetDp.animateTo(
+                    targetValue = -10f,
+                    animationSpec = tween(
+                        durationMillis = 120,
+                        easing = androidx.compose.animation.core.CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                    )
+                )
+                imeSettleOffsetDp.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = 320,
+                        easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                    )
+                )
+            } else if (!isImeOpen && prevImeOpen) {
+                imeSettleOffsetDp.snapTo(0f)
+            }
+            prevImeOpen = isImeOpen
+        }
+        val baseIdleClearance by animateDpAsState(
             targetValue = if (searchQuery.trim().isNotEmpty()) 18.dp else 85.dp,
-            animationSpec = tween(250),
+            animationSpec = tween(220),
             label = "search_bottom"
         )
-        val searchBg = if (isDark) Color(0xFF1C1C1E) else Color.White
-        val searchBorder = if (isDark) Color(0xFF444444) else Color(0xFFE5E5EA)
+        val bottomClearance = (baseIdleClearance - extraImeDp).coerceAtLeast(18.dp)
+        val searchBg = if (isDark) MaterialTheme.colorScheme.surface else Color.White
+        val searchBorder = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+        val searchMuted = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
 
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = 25.dp, end = 25.dp, bottom = bottomClearance),
+                .padding(start = 25.dp, end = 25.dp, bottom = bottomClearance)
+                .graphicsLayer {
+                    translationY = with(density) { imeSettleOffsetDp.value.dp.toPx() }
+                },
             shape = RoundedCornerShape(20.dp),
             color = searchBg,
             shadowElevation = if (isDark) 4.dp else 6.dp,
@@ -415,34 +418,61 @@ fun HomeSearchScreen(
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = Color(0xFF8E8E93),
+                    tint = searchMuted,
                     modifier = Modifier.size(dimens.iconBase)
                 )
+                val searchInputHeightDp = with(density) { (dimens.textLg * 1.5f).toDp() }
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .height(searchInputHeightDp)
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            text = "可搜标题或账号...",
-                            fontSize = dimens.textLg,
-                            color = Color(0xFF8E8E93)
-                        )
+                    val searchFieldState = rememberTextFieldState(initialText = searchQuery)
+                    val latestSearchQuery by rememberUpdatedState(searchQuery)
+                    val latestOnQueryChange by rememberUpdatedState(onQueryChange)
+                    LaunchedEffect(searchFieldState) {
+                        snapshotFlow { searchFieldState.text.toString() }
+                            .collect { text ->
+                                if (text != latestSearchQuery) {
+                                    latestOnQueryChange(text)
+                                }
+                            }
+                    }
+                    LaunchedEffect(searchQuery) {
+                        if (searchFieldState.text.toString() != searchQuery) {
+                            searchFieldState.setTextAndPlaceCursorAtEnd(searchQuery)
+                        }
                     }
                     BasicTextField(
-                        value = searchQuery,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontSize = dimens.textLg,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
+                        state = searchFieldState,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        textStyle = LocalTextStyle.current.merge(
+                            TextStyle(
+                                fontSize = dimens.textLg,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                        onKeyboardAction = KeyboardActionHandler { focusManager.clearFocus() },
+                        decorator = { innerTextField ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchFieldState.text.isEmpty()) {
+                                    Text(
+                                        text = "可搜标题或账号...",
+                                        fontSize = dimens.textLg,
+                                        color = searchMuted
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -450,7 +480,7 @@ fun HomeSearchScreen(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "清空搜索",
-                        tint = Color(0xFF8E8E93),
+                        tint = searchMuted,
                         modifier = Modifier
                             .size(dimens.iconBase)
                             .jellyClickable {
@@ -466,46 +496,78 @@ fun HomeSearchScreen(
 
 @Composable
 private fun CyberKeyBackdrop(isDark: Boolean, modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "cyber_backdrop")
-    val spin1 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(15000, easing = LinearEasing), RepeatMode.Restart),
-        label = "spin1"
-    )
-    val spin2 by transition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(20000, easing = LinearEasing), RepeatMode.Restart),
-        label = "spin2"
-    )
-    val spin3 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(25000, easing = LinearEasing), RepeatMode.Restart),
-        label = "spin3"
-    )
-    val morphPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2.0).toFloat(),
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
-        label = "morph"
-    )
-    val sweepFraction by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "sweep"
-    )
+    // 物理显示时钟步进：仅在 Canvas DrawScope 读取状态，实现 120Hz 零 Compose 重组与零堆分配
+    val elapsedSecState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var startNanos = -1L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (startNanos < 0L) startNanos = frameNanos
+                elapsedSecState.floatValue = (frameNanos - startNanos) / 1_000_000_000f
+            }
+        }
+    }
 
+    val density = LocalDensity.current
     val keyPainter = rememberVectorPainter(Icons.Filled.VpnKey)
+    val blobPath = remember { Path() }
+    val blobXs = remember { FloatArray(12) }
+    val blobYs = remember { FloatArray(12) }
+    val stroke1 = remember(density) {
+        with(density) {
+            Stroke(width = 3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f)))
+        }
+    }
+    val stroke2 = remember(density) {
+        with(density) { Stroke(width = 2.dp.toPx()) }
+    }
+    val stroke3 = remember(density) {
+        with(density) {
+            Stroke(
+                width = 3.dp.toPx(),
+                cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(1f, 12f))
+            )
+        }
+    }
+    val ring1Color = remember(isDark) {
+        (if (isDark) Color(0xFFF5CE42) else Color(0xFFFFCC00)).copy(alpha = if (isDark) 0.38f else 0.5f)
+    }
+    val ring2Color = remember(isDark) {
+        (if (isDark) Color(0xFF64AEFF) else Color(0xFF007AFF)).copy(alpha = if (isDark) 0.30f else 0.4f)
+    }
+    val ring3Color = remember(isDark) {
+        (if (isDark) Color(0xFFC884F0) else Color(0xFFAF52DE)).copy(alpha = if (isDark) 0.30f else 0.4f)
+    }
+    val glowColor = remember(isDark) {
+        if (isDark) Color(0x1F9492F5) else Color(0x28AF52DE)
+    }
+    val gradColors = remember(isDark) {
+        if (isDark) {
+            listOf(
+                Color(0xB3FF6E66),
+                Color(0xB3C884F0),
+                Color(0xB36FD0F7),
+                Color(0xB3FF6E66)
+            )
+        } else {
+            listOf(
+                Color(0x80FF3B30),
+                Color(0x80AF52DE),
+                Color(0x805AC8FA),
+                Color(0x80FF3B30)
+            )
+        }
+    }
 
     Box(modifier = modifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val elapsedSec = elapsedSecState.floatValue
+            val spin1 = (elapsedSec % 15f) / 15f * 360f
+            val spin2 = 360f - (elapsedSec % 20f) / 20f * 360f
+            val spin3 = (elapsedSec % 25f) / 25f * 360f
+            val morphPhase = (elapsedSec % 9f) / 9f * (Math.PI * 2.0).toFloat()
             val center = Offset(size.width / 2f, size.height * 0.40f)
-            val c1 = if (isDark) Color(0xFF40E0D0) else Color(0xFFFFCC00)
-            val c2 = if (isDark) Color(0xFFFF9500) else Color(0xFF007AFF)
-            val c3 = if (isDark) Color(0xFF59A5F0) else Color(0xFFAF52DE)
 
             rotate(spin1, pivot = center) {
                 drawOrganicBlob(
@@ -513,8 +575,11 @@ private fun CyberKeyBackdrop(isDark: Boolean, modifier: Modifier = Modifier) {
                     baseRadius = 105.dp.toPx(),
                     phase = morphPhase,
                     amplitude = 0.055f,
-                    color = c1.copy(alpha = 0.5f),
-                    stroke = Stroke(width = 3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f)))
+                    color = ring1Color,
+                    stroke = stroke1,
+                    path = blobPath,
+                    xs = blobXs,
+                    ys = blobYs
                 )
             }
             rotate(spin2, pivot = center) {
@@ -523,8 +588,11 @@ private fun CyberKeyBackdrop(isDark: Boolean, modifier: Modifier = Modifier) {
                     baseRadius = 140.dp.toPx(),
                     phase = morphPhase + 1.4f,
                     amplitude = 0.045f,
-                    color = c2.copy(alpha = 0.4f),
-                    stroke = Stroke(width = 2.dp.toPx())
+                    color = ring2Color,
+                    stroke = stroke2,
+                    path = blobPath,
+                    xs = blobXs,
+                    ys = blobYs
                 )
             }
             rotate(spin3, pivot = center) {
@@ -533,16 +601,14 @@ private fun CyberKeyBackdrop(isDark: Boolean, modifier: Modifier = Modifier) {
                     baseRadius = 175.dp.toPx(),
                     phase = morphPhase + 2.8f,
                     amplitude = 0.040f,
-                    color = c3.copy(alpha = 0.4f),
-                    stroke = Stroke(
-                        width = 3.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(1f, 12f))
-                    )
+                    color = ring3Color,
+                    stroke = stroke3,
+                    path = blobPath,
+                    xs = blobXs,
+                    ys = blobYs
                 )
             }
             // 柔和钥匙背景光晕 (对齐 @keyframes cyberFlow drop-shadow)
-            val glowColor = if (isDark) Color(0x285BE2D4) else Color(0x28AF52DE)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(glowColor, Color.Transparent),
@@ -560,20 +626,13 @@ private fun CyberKeyBackdrop(isDark: Boolean, modifier: Modifier = Modifier) {
                 .fillMaxSize()
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         ) {
+            val elapsedSec = elapsedSecState.floatValue
+            val sweepCycle = (elapsedSec % 6f) / 3f
+            val sweepFraction = if (sweepCycle <= 1f) sweepCycle else 2f - sweepCycle
             val center = Offset(size.width / 2f, size.height * 0.40f)
             val keySize = 124.dp.toPx()
             val keyTopLeft = Offset(center.x - keySize / 2f, center.y - keySize / 2f)
             val gradStart = keyTopLeft.x - keySize * 0.5f + sweepFraction * keySize * 1.4f
-            val gradColors = if (isDark) {
-                listOf(Color(0xFFE48706), Color(0xFF9C7EBA), Color(0xFF5BE2D4), Color(0xFFD96666))
-            } else {
-                listOf(
-                    Color(0x80FF3B30),
-                    Color(0x80AF52DE),
-                    Color(0x805AC8FA),
-                    Color(0x80FF3B30)
-                )
-            }
 
             translate(left = keyTopLeft.x, top = keyTopLeft.y) {
                 with(keyPainter) {
@@ -600,88 +659,33 @@ private fun DrawScope.drawOrganicBlob(
     phase: Float,
     amplitude: Float,
     color: Color,
-    stroke: Stroke
+    stroke: Stroke,
+    path: Path,
+    xs: FloatArray,
+    ys: FloatArray
 ) {
-    val points = 12
-    val radii = FloatArray(points) { i ->
-        val angle = (i * 2.0 * Math.PI / points).toFloat()
+    val points = xs.size
+    val step = (2.0 * Math.PI / points).toFloat()
+    for (i in 0 until points) {
+        val angle = i * step
         // 整数倍周期相位，确保 0..2π 重置绝对平滑无跳变抽动
         val deform = sin(angle * 2f + phase) * 0.6f + cos(angle * 3f - phase * 2f) * 0.4f
-        baseRadius * (1f + amplitude * deform)
-    }
-    val coords = Array(points) { i ->
-        val angle = (i * 2.0 * Math.PI / points).toFloat()
-        Offset(center.x + radii[i] * cos(angle), center.y + radii[i] * sin(angle))
+        val r = baseRadius * (1f + amplitude * deform)
+        xs[i] = center.x + r * cos(angle)
+        ys[i] = center.y + r * sin(angle)
     }
 
-    val path = Path()
-    val startMid = Offset((coords[points - 1].x + coords[0].x) / 2f, (coords[points - 1].y + coords[0].y) / 2f)
-    path.moveTo(startMid.x, startMid.y)
+    path.reset()
+    path.moveTo((xs[points - 1] + xs[0]) * 0.5f, (ys[points - 1] + ys[0]) * 0.5f)
     for (i in 0 until points) {
-        val curr = coords[i]
-        val next = coords[(i + 1) % points]
-        val mid = Offset((curr.x + next.x) / 2f, (curr.y + next.y) / 2f)
-        path.quadraticTo(curr.x, curr.y, mid.x, mid.y)
+        val next = (i + 1) % points
+        path.quadraticTo(
+            xs[i],
+            ys[i],
+            (xs[i] + xs[next]) * 0.5f,
+            (ys[i] + ys[next]) * 0.5f
+        )
     }
     path.close()
     drawPath(path = path, color = color, style = stroke)
-}
-
-private fun stripKeyword(source: String, lowerQuery: String): String {
-    val idx = source.lowercase().indexOf(lowerQuery)
-    if (idx < 0) return source.trim()
-    return (source.substring(0, idx) + source.substring(idx + lowerQuery.length)).trim()
-}
-
-private val SEARCH_TOKEN_SPLIT_REGEX = Regex("[\\s\\-_./:@]+")
-
-internal fun tokenizeSearchText(lowerText: String): List<String> =
-    lowerText.split(SEARCH_TOKEN_SPLIT_REGEX).filter { it.isNotEmpty() }
-
-internal fun matchesAllTokens(targetLower: String, queryTokens: List<String>): Boolean {
-    if (queryTokens.size < 2) return false
-    return queryTokens.all { targetLower.contains(it) }
-}
-
-internal fun matchesGluedTokens(targetLower: String, compactQuery: String): Boolean {
-    if (compactQuery.length < 2) return false
-    val targetTokens = tokenizeSearchText(targetLower).take(12)
-    if (targetTokens.size < 2) return false
-
-    fun canCover(pos: Int, usedMask: Int, usedCount: Int): Boolean {
-        if (pos == compactQuery.length) return usedCount >= 2
-        val remaining = compactQuery.substring(pos)
-        for (i in targetTokens.indices) {
-            if ((usedMask and (1 shl i)) != 0) continue
-            val tok = targetTokens[i]
-            if (remaining.startsWith(tok)) {
-                if (canCover(pos + tok.length, usedMask or (1 shl i), usedCount + 1)) return true
-            } else if (usedCount >= 1 && tok.startsWith(remaining)) {
-                return true
-            }
-        }
-        return false
-    }
-    return canCover(0, 0, 0)
-}
-
-private fun searchCharBucket(ch: Char): Int = when {
-    ch in 'a'..'z' || ch in 'A'..'Z' -> 0
-    ch in '0'..'9' -> 1
-    else -> 2
-}
-
-private fun compareSearchRemainder(a: String, b: String): Int {
-    val minLen = minOf(a.length, b.length)
-    for (i in 0 until minLen) {
-        val ca = a[i]
-        val cb = b[i]
-        val pa = searchCharBucket(ca)
-        val pb = searchCharBucket(cb)
-        if (pa != pb) return pa - pb
-        val la = ca.lowercaseChar()
-        val lb = cb.lowercaseChar()
-        if (la != lb) return la.compareTo(lb)
-    }
-    return a.length.compareTo(b.length)
 }

@@ -1,10 +1,9 @@
 package com.jc.laclave.ui.auth
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +56,7 @@ import com.jc.laclave.ui.state.PinModalMode
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
+import com.jc.laclave.ui.theme.adaptAccentColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
@@ -73,19 +75,47 @@ fun PinKeypadSheet(
     remainingSeconds: Int,
     onDismiss: () -> Unit,
     onExitApp: () -> Unit,
-    onPinComplete: (String) -> Unit
+    onPinComplete: (String) -> Unit,
+    showDefaultPinHint: Boolean = false,
+    cancelLabel: String? = null
 ) {
-    if (!state.isOpen) return
+    var shouldRender by remember { mutableStateOf(state.isOpen) }
+    val progress = remember { Animatable(if (state.isOpen) 1f else 0f) }
+    var latchedState by remember { mutableStateOf(state) }
+    if (state.isOpen) {
+        latchedState = state
+    }
+    var openSessionId by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.isOpen) {
+        if (state.isOpen) {
+            openSessionId++
+            shouldRender = true
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 240, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))
+            )
+        } else if (shouldRender) {
+            progress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 180, easing = CubicBezierEasing(0.25f, 1f, 0.5f, 1f))
+            )
+            shouldRender = false
+        }
+    }
 
+    if (!shouldRender) return
+
+    val displayState = if (state.isOpen) state else latchedState
+    val isInteractive = state.isOpen
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val activeLen = if (state.mode == PinModalMode.FORCE_CHANGE_OLD) pinLength else (state.targetLength ?: pinLength)
-    val isLaunchVerify = state.mode == PinModalMode.VERIFY_LAUNCH
+    val activeLen = if (displayState.mode == PinModalMode.FORCE_CHANGE_OLD) pinLength else (displayState.targetLength ?: pinLength)
+    val isLaunchVerify = displayState.mode == PinModalMode.VERIFY_LAUNCH
 
-    var inputPin by remember(state.mode, state.isOpen) { mutableStateOf("") }
-    var isErrorFlashing by remember(state.mode, state.isOpen) { mutableStateOf(false) }
-    LaunchedEffect(state.errorNonce) {
-        if (state.errorNonce > 0) {
+    var inputPin by remember(displayState.mode, openSessionId) { mutableStateOf("") }
+    var isErrorFlashing by remember(displayState.mode, openSessionId) { mutableStateOf(false) }
+    LaunchedEffect(displayState.errorNonce) {
+        if (displayState.errorNonce > 0) {
             isErrorFlashing = true
             delay(280L)
             isErrorFlashing = false
@@ -93,7 +123,7 @@ fun PinKeypadSheet(
         }
     }
 
-    val digits = remember(state.isOpen, state.mode, shuffleEnabled) {
+    val digits = remember(openSessionId, displayState.mode, shuffleEnabled) {
         val base = (0..9).toMutableList()
         if (shuffleEnabled) {
             val rnd = SecureRandom()
@@ -113,7 +143,7 @@ fun PinKeypadSheet(
         if (isLockedOut) inputPin = ""
     }
 
-    val (title, subtitle, icon, iconTint) = when (state.mode) {
+    val (title, subtitle, icon, rawIconTint) = when (displayState.mode) {
         PinModalMode.VERIFY_LAUNCH -> if (isLockedOut) {
             Quad("安全验证", "安全锁定中，请等待 $remainingSeconds 秒后重试", Icons.Rounded.Timer, Color(0xFFFF3B30))
         } else {
@@ -129,39 +159,55 @@ fun PinKeypadSheet(
         PinModalMode.CHANGE_CONFIRM, PinModalMode.FORCE_CHANGE_CONFIRM ->
             Quad("确认新密码", "请再次输入以确认", Icons.Rounded.CheckCircle, Color(0xFF4CD964))
     }
+    val iconTint = if (isLaunchVerify) rawIconTint else adaptAccentColor(rawIconTint, isDark)
+    val errorColor = if (isLaunchVerify) Color(0xFFFF3B30) else adaptAccentColor(Color(0xFFFF3B30), isDark)
+    val successColor = if (isLaunchVerify) Color(0xFF4CD964) else adaptAccentColor(Color(0xFF4CD964), isDark)
 
-    val overlayColor = if (isLaunchVerify) Color.Black.copy(alpha = 0.40f) else Color.Black.copy(alpha = 0.85f)
+    val overlayColor = when {
+        isLaunchVerify -> Color.Black.copy(alpha = 0.40f)
+        isDark -> Color(0xFF0B0D10).copy(alpha = 0.78f)
+        else -> Color.Black.copy(alpha = 0.85f)
+    }
     val cardBg = when {
         isLaunchVerify -> Color.White.copy(alpha = 0.15f)
-        isDark -> Color(0xFF1C1C1E)
+        isDark -> MaterialTheme.colorScheme.surfaceContainer
         else -> Color.White
     }
-    val cardBorder = if (isLaunchVerify) Color.White.copy(alpha = 0.30f) else Color.Transparent
+    val cardBorder = when {
+        isLaunchVerify -> Color.White.copy(alpha = 0.30f)
+        isDark -> MaterialTheme.colorScheme.outlineVariant
+        else -> Color.Transparent
+    }
     val primaryText = if (isLaunchVerify) Color.White else MaterialTheme.colorScheme.onSurface
-    val subText = if (isLaunchVerify) Color.White.copy(alpha = 0.8f) else Color(0xFF8E8E93)
+    val subText = when {
+        isLaunchVerify -> Color.White.copy(alpha = 0.8f)
+        isDark -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> Color(0xFF8E8E93)
+    }
     val slotBg = when {
         isLaunchVerify -> Color.Black.copy(alpha = 0.30f)
-        isDark -> Color.Black
+        isDark -> MaterialTheme.colorScheme.surfaceContainerLowest
         else -> Color(0xFFF5F5F7)
     }
     val slotIdleBorder = when {
         isLaunchVerify -> Color.White.copy(alpha = 0.30f)
-        isDark -> Color(0xFF444444)
+        isDark -> MaterialTheme.colorScheme.outlineVariant
         else -> Color(0xFFE5E5EA)
     }
     val keyBg = when {
         isLaunchVerify -> Color.White.copy(alpha = 0.10f)
-        isDark -> Color.White.copy(alpha = 0.05f)
+        isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> Color.Black.copy(alpha = 0.03f)
     }
+    val keyBorder = if (isLaunchVerify) cardBorder else if (isDark) MaterialTheme.colorScheme.outlineVariant else Color.Transparent
     val actionBg = when {
         isLaunchVerify -> Color.White.copy(alpha = 0.20f)
-        isDark -> Color(0xFF333333)
+        isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> Color(0xFFE5E5EA)
     }
 
     val pushDigit: (Int) -> Unit = { digit ->
-        if (!isLockedOut && !state.isVerifying && !isErrorFlashing && inputPin.length < activeLen) {
+        if (isInteractive && !isLockedOut && !displayState.isVerifying && !isErrorFlashing && inputPin.length < activeLen) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             val next = inputPin + digit.toString()
             inputPin = next
@@ -171,11 +217,14 @@ fun PinKeypadSheet(
         }
     }
 
+    val p = progress.value.coerceIn(0f, 1f)
+    val cardScale = if (isInteractive) 0.92f + 0.08f * p else 0.94f + 0.06f * p
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(80f)
-            .background(overlayColor)
+            .background(overlayColor.copy(alpha = overlayColor.alpha * p))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -184,26 +233,27 @@ fun PinKeypadSheet(
     ) {
         ExemptLargeOnlyFontScale {
             val dimens = LocalLaClaveDimens.current
-            AnimatedVisibility(
-                visible = true,
-                enter = fadeIn(tween(220)) + scaleIn(tween(260), initialScale = 0.9f)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.85f)
+                    .widthIn(max = 340.dp)
+                    .graphicsLayer {
+                        alpha = p
+                        scaleX = cardScale
+                        scaleY = cardScale
+                    }
+                    .then(
+                        if (cardBorder != Color.Transparent) Modifier.border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+                        else Modifier
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {},
+                shape = RoundedCornerShape(24.dp),
+                color = cardBg,
+                shadowElevation = if (isLaunchVerify) 0.dp else 20.dp * p
             ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth(0.85f)
-                        .widthIn(max = 340.dp)
-                        .then(
-                            if (isLaunchVerify) Modifier.border(1.dp, cardBorder, RoundedCornerShape(24.dp))
-                            else Modifier
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {},
-                    shape = RoundedCornerShape(24.dp),
-                    color = cardBg,
-                    shadowElevation = if (isLaunchVerify) 0.dp else 20.dp
-                ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 25.dp, vertical = 30.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -221,8 +271,22 @@ fun PinKeypadSheet(
                             text = subtitle,
                             fontSize = dimens.textSm,
                             fontWeight = if (isLockedOut) LaClaveBoldWeight else FontWeight.Normal,
-                            color = if (isLockedOut) Color(0xFFFF3B30) else subText
+                            color = if (isLockedOut) errorColor else subText
                         )
+                        val shouldShowHint = !isLockedOut && showDefaultPinHint && (
+                            displayState.mode == PinModalMode.VERIFY_LAUNCH ||
+                                displayState.mode == PinModalMode.CHANGE_OLD ||
+                                displayState.mode == PinModalMode.FORCE_CHANGE_OLD
+                            )
+                        if (shouldShowHint) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "初始密码 1234，请尽快修改！",
+                                fontSize = dimens.textSm,
+                                fontWeight = LaClaveBoldWeight,
+                                color = adaptAccentColor(Color(0xFFFF9500), isDark || isLaunchVerify)
+                            )
+                        }
                         Spacer(Modifier.height(25.dp))
 
                         Row(
@@ -232,15 +296,15 @@ fun PinKeypadSheet(
                             val slotW = if (activeLen == 6) 40.dp else 50.dp
                             val slotH = if (activeLen == 6) 50.dp else 60.dp
                             repeat(activeLen) { index ->
-                                val isActive = index == inputPin.length || (state.isVerifying && index == activeLen - 1)
+                                val isActive = index == inputPin.length || (displayState.isVerifying && index == activeLen - 1)
                                 val animatedIdleBorder by animateColorAsState(
                                     targetValue = if (isActive) iconTint else slotIdleBorder,
                                     animationSpec = tween(80),
                                     label = "slot_border"
                                 )
                                 val border = when {
-                                    isErrorFlashing -> Color(0xFFFF3B30)
-                                    state.isVerifiedSuccess -> Color(0xFF4CD964)
+                                    isErrorFlashing -> errorColor
+                                    displayState.isVerifiedSuccess -> successColor
                                     else -> animatedIdleBorder
                                 }
                                 Box(
@@ -279,9 +343,9 @@ fun PinKeypadSheet(
                                         KeypadRectButton(
                                             label = d.toString(),
                                             bg = keyBg,
-                                            border = cardBorder,
+                                            border = keyBorder,
                                             textColor = primaryText,
-                                            enabled = !isLockedOut && !state.isVerifying,
+                                            enabled = isInteractive && !isLockedOut && !displayState.isVerifying,
                                             modifier = Modifier.weight(1f)
                                         ) { pushDigit(d) }
                                     }
@@ -297,9 +361,9 @@ fun PinKeypadSheet(
                                 KeypadRectButton(
                                     label = digits[9].toString(),
                                     bg = keyBg,
-                                    border = cardBorder,
+                                    border = keyBorder,
                                     textColor = primaryText,
-                                    enabled = !isLockedOut && !state.isVerifying,
+                                    enabled = isInteractive && !isLockedOut && !displayState.isVerifying,
                                     modifier = Modifier.weight(1f)
                                 ) { pushDigit(digits[9]) }
 
@@ -308,7 +372,7 @@ fun PinKeypadSheet(
                                         .weight(1f)
                                         .height(60.dp)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .jellyClickable(enabled = !isLockedOut && !state.isVerifying && inputPin.isNotEmpty()) {
+                                        .jellyClickable(enabled = isInteractive && !isLockedOut && !displayState.isVerifying && inputPin.isNotEmpty()) {
                                             inputPin = inputPin.dropLast(1)
                                         },
                                     contentAlignment = Alignment.Center
@@ -330,12 +394,12 @@ fun PinKeypadSheet(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(actionBg)
-                                .jellyClickable { if (isLaunchVerify) onExitApp() else onDismiss() }
+                                .jellyClickable(enabled = isInteractive) { if (isLaunchVerify) onExitApp() else onDismiss() }
                                 .padding(vertical = 15.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (isLaunchVerify) "退出 App" else "取消操作",
+                                text = cancelLabel ?: if (isLaunchVerify) "退出 App" else "取消操作",
                                 fontSize = dimens.textBase,
                                 fontWeight = LaClaveBoldWeight,
                                 color = primaryText
@@ -343,7 +407,6 @@ fun PinKeypadSheet(
                         }
                     }
                 }
-            }
         }
     }
 }

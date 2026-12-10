@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -86,6 +87,7 @@ import com.jc.laclave.ui.components.jellyClickable
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalFontSizeMode
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
+import com.jc.laclave.ui.theme.onAccentColor
 import com.jc.laclave.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -113,7 +115,8 @@ fun VaultCategoryScreen(
     val dimens = LocalLaClaveDimens.current
     val fontMode = LocalFontSizeMode.current
     val density = LocalDensity.current
-    val borderColor = if (isDark) Color(0xFF333333) else Color(0xFFE5E5EA)
+    val borderColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+    val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
 
     val categoryColorMap = remember(notes) {
         val map = linkedMapOf<String, String>()
@@ -132,7 +135,7 @@ fun VaultCategoryScreen(
                     text = "目前无任何账号信息",
                     fontSize = dimens.textLg,
                     fontWeight = LaClaveBoldWeight,
-                    color = Color(0xFF8E8E93).copy(alpha = 0.5f),
+                    color = mutedColor.copy(alpha = 0.55f),
                     letterSpacing = 1.sp
                 )
             }
@@ -161,13 +164,13 @@ fun VaultCategoryScreen(
                     ) {
                         itemsIndexed(allCategories, key = { _, cat -> cat }) { index, cat ->
                             val hex = categoryColorMap[cat] ?: VibrantColors.PALETTE[0]
-                            val catColor = parseHexColor(hex)
+                            val catColor = parseHexColor(hex, isDark = isDark)
 
                             val enterAlpha = remember(cat) { Animatable(0f) }
                             val startOffsetPx = with(density) { (-15).dp.toPx() }
                             val enterY = remember(cat) { Animatable(startOffsetPx) }
                             LaunchedEffect(cat) {
-                                delay((index * 50L).coerceAtMost(400L))
+                                delay((index * 50L).coerceAtMost(600L))
                                 val spec = tween<Float>(durationMillis = 400, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))
                                 launch { enterAlpha.animateTo(1f, spec) }
                                 launch { enterY.animateTo(0f, spec) }
@@ -237,7 +240,7 @@ fun VaultCategoryScreen(
                                             text = (categoryCounts[cat] ?: 0).toString(),
                                             fontSize = badgeFontSize,
                                             fontWeight = LaClaveBoldWeight,
-                                            color = Color.White,
+                                            color = onAccentColor(isDark),
                                             lineHeight = badgeFontSize
                                         )
                                     }
@@ -247,7 +250,7 @@ fun VaultCategoryScreen(
                     }
                 } else {
                     val catHex = categoryColorMap[currentCat] ?: VibrantColors.PALETTE[0]
-                    val catColor = parseHexColor(catHex)
+                    val catColor = parseHexColor(catHex, isDark = isDark)
                     val catNotes = remember(notes, currentCat) {
                         notes.filter { it.category == currentCat }
                     }
@@ -285,7 +288,7 @@ fun VaultCategoryScreen(
                             items(catNotes, key = { it.id }) { note ->
                                 val isExp = note.id in expandedCardIds
                                 val isPwdVisible = note.id in visiblePasswordIds
-                                val noteColor = parseHexColor(note.color)
+                                val noteColor = parseHexColor(note.color, isDark = isDark)
 
                                 Surface(
                                     modifier = Modifier
@@ -323,21 +326,34 @@ fun VaultCategoryScreen(
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.weight(1f).padding(end = 10.dp)
                                             )
-                                            Surface(
-                                                color = if (isDark) Color(0xFF333333) else Color(0xFFF5F5F7),
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier.jellyClickable {
-                                                    if (fastCatEditEnabled) onOpenQuickMove(note.id)
-                                                    else onShowAlert("请在设置中开启「敏捷修改分类」")
-                                                }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Text(
-                                                    text = note.category,
-                                                    fontSize = dimens.textSm,
-                                                    fontWeight = LaClaveBoldWeight,
-                                                    color = noteColor,
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                                )
+                                                if (note.uris.isNotEmpty()) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Link,
+                                                        contentDescription = "已配置自动填充",
+                                                        tint = noteColor.copy(alpha = 0.85f),
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF5F5F7),
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    modifier = Modifier.jellyClickable {
+                                                        if (fastCatEditEnabled) onOpenQuickMove(note.id)
+                                                        else onShowAlert("请在设置中开启「敏捷修改分类」")
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = note.category,
+                                                        fontSize = dimens.textSm,
+                                                        fontWeight = LaClaveBoldWeight,
+                                                        color = noteColor,
+                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                                    )
+                                                }
                                             }
                                         }
 
@@ -347,14 +363,14 @@ fun VaultCategoryScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.Person,
                                                 contentDescription = null,
-                                                tint = Color(0xFF8E8E93),
+                                                tint = mutedColor,
                                                 modifier = Modifier.size(dimens.iconSm)
                                             )
                                             Spacer(modifier = Modifier.width(10.dp))
                                             Text(
                                                 text = note.account,
                                                 fontSize = dimens.textBase,
-                                                color = Color(0xFF8E8E93)
+                                                color = mutedColor
                                             )
                                         }
 
@@ -370,7 +386,7 @@ fun VaultCategoryScreen(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Key,
                                                     contentDescription = null,
-                                                    tint = Color(0xFF8E8E93),
+                                                    tint = mutedColor,
                                                     modifier = Modifier.size(dimens.iconSm)
                                                 )
                                                 Spacer(modifier = Modifier.width(10.dp))
@@ -378,14 +394,14 @@ fun VaultCategoryScreen(
                                                     text = if (isPwdVisible) pwd else "••••••••",
                                                     fontSize = dimens.textBase,
                                                     fontFamily = FontFamily.Monospace,
-                                                    color = Color(0xFF8E8E93)
+                                                    color = mutedColor
                                                 )
                                             }
                                             if (allowPasswordCopy && isPwdVisible && pwd.isNotEmpty()) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.ContentCopy,
                                                     contentDescription = "复制密码",
-                                                    tint = Color(0xFF8E8E93),
+                                                    tint = mutedColor,
                                                     modifier = Modifier
                                                         .size(dimens.iconBase)
                                                         .jellyClickable { onCopyPassword(pwd) }
@@ -396,7 +412,7 @@ fun VaultCategoryScreen(
                                         val extra = note.extra.orEmpty()
                                         if (isExp && extra.isNotBlank()) {
                                             Spacer(modifier = Modifier.height(15.dp))
-                                            val dashColor = if (isDark) Color(0xFF444444) else Color(0xFFE5E5EA)
+                                            val dashColor = if (isDark) MaterialTheme.colorScheme.outline else Color(0xFFE5E5EA)
                                             Canvas(modifier = Modifier.fillMaxWidth().height(1.dp)) {
                                                 drawLine(
                                                     color = dashColor,
@@ -410,7 +426,7 @@ fun VaultCategoryScreen(
                                             Text(
                                                 text = extra,
                                                 fontSize = dimens.textSm,
-                                                color = Color(0xFF8E8E93),
+                                                color = mutedColor,
                                                 lineHeight = dimens.textSm * 1.6f
                                             )
                                         }
@@ -423,7 +439,7 @@ fun VaultCategoryScreen(
                                             Icon(
                                                 imageVector = if (isPwdVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                                 contentDescription = "显隐密码",
-                                                tint = Color(0xFF8E8E93),
+                                                tint = mutedColor,
                                                 modifier = Modifier
                                                     .size(dimens.iconBase)
                                                     .jellyClickable { onTogglePasswordVisibility(note.id) }
@@ -433,7 +449,7 @@ fun VaultCategoryScreen(
                                                 Icon(
                                                     imageVector = if (isExp) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                                     contentDescription = "展开附加信息",
-                                                    tint = Color(0xFF8E8E93),
+                                                    tint = mutedColor,
                                                     modifier = Modifier
                                                         .size(dimens.iconLg)
                                                         .jellyClickable { onToggleCardExpand(note.id) }
@@ -465,10 +481,16 @@ fun VaultCategoryDialogs(
     onConfirmQuickMove: (noteId: Long, targetCategory: String, colorHex: String) -> Unit,
     onShowAlert: (String) -> Unit
 ) {
-    if (editingCategoryName == null && quickMoveNoteId == null) return
+    var latchedEditCat by remember { mutableStateOf<String?>(null) }
+    if (editingCategoryName != null) latchedEditCat = editingCategoryName
+    var latchedMoveId by remember { mutableStateOf<Long?>(null) }
+    if (quickMoveNoteId != null) latchedMoveId = quickMoveNoteId
 
     val dimens = LocalLaClaveDimens.current
-    val borderColor = if (isDark) Color(0xFF333333) else Color(0xFFE5E5EA)
+    val borderColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+    val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
+    val primaryTextColor = if (isDark) MaterialTheme.colorScheme.onSurface else Color.Black
+    val cancelBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF5F5F7)
     val categoryColorMap = remember(notes) {
         val map = linkedMapOf<String, String>()
         notes.forEach { n ->
@@ -479,16 +501,21 @@ fun VaultCategoryDialogs(
     val allCategories = remember(notes) { notes.map { it.category }.distinct() }
 
     // 修改分类属性弹窗 (外移至 Root 顶层，避免被父层 blur 连带模糊)
-    if (editingCategoryName != null) {
-        val currentHex = categoryColorMap[editingCategoryName] ?: VibrantColors.PALETTE[0]
-        var nameInput by remember(editingCategoryName) { mutableStateOf(editingCategoryName) }
-        var colorInput by remember(editingCategoryName) { mutableStateOf(currentHex) }
-        val disabledColors = remember(notes, editingCategoryName) {
-            notes.filter { it.category != editingCategoryName }.mapNotNull { it.color }.toSet()
+    val activeEditCat = latchedEditCat
+    if (activeEditCat != null) {
+        val editVisible = editingCategoryName != null
+        val currentHex = categoryColorMap[activeEditCat] ?: VibrantColors.PALETTE[0]
+        var nameInput by remember(activeEditCat, editVisible) {
+            mutableStateOf(if (editVisible) activeEditCat else activeEditCat)
+        }
+        var colorInput by remember(activeEditCat) { mutableStateOf(currentHex) }
+        val disabledColors = remember(notes, activeEditCat) {
+            notes.filter { it.category != activeEditCat }.mapNotNull { it.color }.toSet()
         }
 
         LaClaveModalContainer(
             isDark = isDark,
+            visible = editVisible,
             onDismiss = onDismissEditCategory,
             widthFraction = 0.80f,
             maxWidth = 320.dp,
@@ -499,7 +526,7 @@ fun VaultCategoryDialogs(
                 text = "修改分类属性",
                 fontSize = dimens.textLg,
                 fontWeight = LaClaveBoldWeight,
-                color = if (isDark) Color.White else Color.Black,
+                color = primaryTextColor,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -507,19 +534,22 @@ fun VaultCategoryDialogs(
             LaClaveInputBox(
                 value = nameInput,
                 onValueChange = {
-                    if (it.length <= 5) nameInput = it
-                    else onShowAlert("分类名称最多只能输入 5 个字")
+                    if (editVisible) {
+                        if (it.length <= 5) nameInput = it
+                        else onShowAlert("分类名称最多只能输入 5 个字")
+                    }
                 },
                 placeholder = "分类名称",
                 isDark = isDark,
+                enabled = editVisible,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(15.dp))
             ColorPaletteGrid(
                 selectedColorHex = colorInput,
                 disabledColors = disabledColors,
-                onSelectColor = { colorInput = it },
-                onDisabledClick = { onShowAlert("已被其他分类占用") },
+                onSelectColor = { if (editVisible) colorInput = it },
+                onDisabledClick = { if (editVisible) onShowAlert("已被其他分类占用") },
                 isDark = isDark,
                 showBorder = false
             )
@@ -532,33 +562,36 @@ fun VaultCategoryDialogs(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (isDark) Color.Black else Color(0xFFF5F5F7))
-                        .jellyClickable(onClick = onDismissEditCategory)
+                        .background(cancelBg)
+                        .jellyClickable(enabled = editVisible, onClick = onDismissEditCategory)
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("取消", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight, color = Color(0xFF8E8E93))
+                    Text("取消", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight, color = mutedColor)
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(parseHexColor(colorInput))
-                        .jellyClickable { onSaveCategoryEdit(editingCategoryName, nameInput, colorInput) }
+                        .background(parseHexColor(colorInput, isDark = isDark))
+                        .jellyClickable(enabled = editVisible) { onSaveCategoryEdit(activeEditCat, nameInput, colorInput) }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("保存修改", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight, color = Color.White)
+                    Text("保存修改", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight, color = onAccentColor(isDark))
                 }
             }
         }
     }
 
     // 敏捷转移分类滚动弹窗
-    if (quickMoveNoteId != null) {
-        val noteToMove = notes.find { it.id == quickMoveNoteId }
+    val activeMoveId = latchedMoveId
+    if (activeMoveId != null) {
+        val moveVisible = quickMoveNoteId != null
+        val noteToMove = notes.find { it.id == activeMoveId }
         LaClaveModalContainer(
             isDark = isDark,
+            visible = moveVisible,
             onDismiss = onDismissQuickMove,
             widthFraction = 0.85f,
             maxWidth = 340.dp,
@@ -570,7 +603,7 @@ fun VaultCategoryDialogs(
                 fontSize = dimens.textXl,
                 fontWeight = FontWeight.Black,
                 textAlign = TextAlign.Center,
-                color = if (isDark) Color.White else Color.Black,
+                color = primaryTextColor,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)
             )
             LazyColumn(
@@ -582,16 +615,16 @@ fun VaultCategoryDialogs(
                 items(allCategories) { cat ->
                     val isCurrent = noteToMove?.category == cat
                     val colorHex = categoryColorMap[cat] ?: VibrantColors.PALETTE[0]
-                    val tint = parseHexColor(colorHex)
+                    val tint = parseHexColor(colorHex, isDark = isDark)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isCurrent) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                            .background(if (isCurrent) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
                             .combinedClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                enabled = !isCurrent,
-                                onClick = { onConfirmQuickMove(quickMoveNoteId, cat, colorHex) }
+                                enabled = moveVisible && !isCurrent,
+                                onClick = { onConfirmQuickMove(activeMoveId, cat, colorHex) }
                             )
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -615,8 +648,8 @@ fun VaultCategoryDialogs(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (isDark) Color(0xFF333333) else Color(0xFFE5E5EA))
-                    .jellyClickable(onClick = onDismissQuickMove)
+                    .background(if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFE5E5EA))
+                    .jellyClickable(enabled = moveVisible, onClick = onDismissQuickMove)
                     .padding(vertical = 15.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -624,7 +657,7 @@ fun VaultCategoryDialogs(
                     text = "取消",
                     fontSize = dimens.textBase,
                     fontWeight = LaClaveBoldWeight,
-                    color = if (isDark) Color.White else Color.Black
+                    color = primaryTextColor
                 )
             }
         }

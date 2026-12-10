@@ -1,9 +1,17 @@
 package com.jc.laclave.ui.editor
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +44,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,10 +66,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -70,12 +84,17 @@ import com.jc.laclave.data.vault.VibrantColors
 import com.jc.laclave.ui.components.ColorPaletteGrid
 import com.jc.laclave.ui.components.LaClaveInputBox
 import com.jc.laclave.ui.components.jellyClickable
+import com.jc.laclave.ui.state.EditorDraft
 import com.jc.laclave.ui.state.PasswordGenerator
+import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalFontSizeMode
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
+import com.jc.laclave.ui.theme.onAccentColor
 import com.jc.laclave.ui.theme.parseHexColor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.cos
 import kotlin.math.roundToInt
 
 /**
@@ -91,14 +110,22 @@ fun PassEditorDrawer(
     isSearchDrawerHidden: Boolean,
     isDark: Boolean,
     editingNote: PassNoteDto?,
+    editorUris: List<String>,
+    editorDraft: EditorDraft?,
+    isAutofillConfigOpen: Boolean,
+    magneticTopDrawerBottomPx: Float?,
     allNotes: List<PassNoteDto>,
     onOpenNew: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (PassNoteDto) -> Unit,
     onRequestDelete: (Long) -> Unit,
+    onOpenAutofillBinding: (accentHex: String) -> Unit,
+    onDraftChange: (EditorDraft) -> Unit,
+    onBaseSunkTopMeasured: (Float) -> Unit,
     onShowAlert: (String) -> Unit
 ) {
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     val dimens = LocalLaClaveDimens.current
     val fontMode = LocalFontSizeMode.current
     val scope = rememberCoroutineScope()
@@ -121,6 +148,9 @@ fun PassEditorDrawer(
     }
 
     var cachedEditingId by remember { mutableStateOf<Long?>(null) }
+    var cachedUris by remember { mutableStateOf<List<String>>(emptyList()) }
+    var displayedUris by remember { mutableStateOf<List<String>>(emptyList()) }
+    var wasAutofillConfigOpen by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("银行") }
     var isCustomCategory by remember { mutableStateOf(false) }
@@ -131,19 +161,78 @@ fun PassEditorDrawer(
     var extra by remember { mutableStateOf("") }
     var catMenuExpanded by remember { mutableStateOf(false) }
 
-    // 仅在 isOpen == true 时重置/同步表单，保证关闭下滑期间标题与内容不会首帧闪变为"新增账号"
-    LaunchedEffect(isOpen, editingNote) {
+    fun syncDraft(
+        nextEditingId: Long? = cachedEditingId,
+        nextTitle: String = title,
+        nextSelectedCat: String = selectedCategory,
+        nextIsCustomCat: Boolean = isCustomCategory,
+        nextCustomCatName: String = customCategoryName,
+        nextColorHex: String = selectedColorHex,
+        nextAccount: String = account,
+        nextPassword: String = password,
+        nextExtra: String = extra
+    ) {
+        onDraftChange(
+            EditorDraft(
+                editingNoteId = nextEditingId,
+                title = nextTitle,
+                selectedCategory = nextSelectedCat,
+                isCustomCategory = nextIsCustomCat,
+                customCategoryName = nextCustomCatName,
+                selectedColorHex = nextColorHex,
+                account = nextAccount,
+                password = nextPassword,
+                extra = nextExtra
+            )
+        )
+    }
+
+    // 仅在 isOpen == true 且切换目标条目时同步表单，优先恢复 editorDraft 以保证锁屏重解锁零丢失
+    LaunchedEffect(isOpen, editingNote?.id) {
         if (isOpen) {
-            cachedEditingId = editingNote?.id
-            title = editingNote?.title ?: ""
-            selectedCategory = editingNote?.category ?: "银行"
-            isCustomCategory = false
-            customCategoryName = ""
-            selectedColorHex = editingNote?.color ?: categoryColorMap["银行"] ?: fallbackColor
-            account = editingNote?.account ?: ""
-            password = editingNote?.password ?: ""
-            extra = editingNote?.extra ?: ""
+            val draft = editorDraft
+            if (draft != null) {
+                cachedEditingId = draft.editingNoteId
+                title = draft.title
+                selectedCategory = draft.selectedCategory
+                isCustomCategory = draft.isCustomCategory
+                customCategoryName = draft.customCategoryName
+                selectedColorHex = draft.selectedColorHex
+                account = draft.account
+                password = draft.password
+                extra = draft.extra
+            } else {
+                cachedEditingId = editingNote?.id
+                title = editingNote?.title ?: ""
+                selectedCategory = editingNote?.category ?: "银行"
+                isCustomCategory = false
+                customCategoryName = ""
+                selectedColorHex = editingNote?.color ?: categoryColorMap["银行"] ?: fallbackColor
+                account = editingNote?.account ?: ""
+                password = editingNote?.password ?: ""
+                extra = editingNote?.extra ?: ""
+            }
             catMenuExpanded = false
+        }
+    }
+    LaunchedEffect(isOpen, editorUris) {
+        if (isOpen) {
+            cachedUris = editorUris
+            if (!isAutofillConfigOpen && !wasAutofillConfigOpen) {
+                displayedUris = editorUris
+            }
+        }
+    }
+    LaunchedEffect(isAutofillConfigOpen) {
+        if (isAutofillConfigOpen) {
+            wasAutofillConfigOpen = true
+            focusManager.clearFocus(force = true)
+            catMenuExpanded = false
+        } else if (wasAutofillConfigOpen) {
+            // 配置面板开始收回后在编辑抽屉回位收尾瞬间同步铭牌，保证缩扩与新配色淡入干脆跟手
+            delay(170L)
+            wasAutofillConfigOpen = false
+            displayedUris = cachedUris
         }
     }
 
@@ -156,18 +245,39 @@ fun PassEditorDrawer(
             allNotes.filter { it.category != activeCatName }.mapNotNull { it.color }.toSet()
         }
     }
-    val activeAccent = parseHexColor(selectedColorHex)
+    val activeAccent = parseHexColor(selectedColorHex, isDark = isDark)
+
+    var containerTopInRootPx by remember { mutableStateOf(0f) }
+    var surfaceTopInRootPx by remember { mutableStateOf(0f) }
+    var titleRowBottomInDrawerPx by remember { mutableStateOf(0f) }
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                containerTopInRootPx = coords.positionInRoot().y
+            }
             .zIndex(30f)
     ) {
         val fullHeightPx = with(density) { maxHeight.toPx() }
         val handleHeightPx = with(density) { 60.dp.toPx() }
         val openTopPx = 0f
-        val collapsedOffsetPx = (fullHeightPx - handleHeightPx).coerceAtLeast(openTopPx)
+        val navBarBottomPx = with(density) {
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx()
+        }
+        val collapsedVisiblePx = handleHeightPx + navBarBottomPx.coerceAtMost(with(density) { 20.dp.toPx() })
+        val collapsedOffsetPx = (fullHeightPx - collapsedVisiblePx).coerceAtLeast(openTopPx)
+        val measuredSunkOffsetPx = if (titleRowBottomInDrawerPx > 0f) {
+            (fullHeightPx - titleRowBottomInDrawerPx - navBarBottomPx - with(density) { 10.dp.toPx() })
+                .coerceIn(fullHeightPx * 0.35f, fullHeightPx * 0.80f)
+        } else {
+            fullHeightPx * 0.65f
+        }
+        val isMagneticActive = isOpen && (isAutofillConfigOpen || magneticTopDrawerBottomPx != null)
         val targetOffsetPx = when {
+            isMagneticActive && magneticTopDrawerBottomPx != null ->
+                (magneticTopDrawerBottomPx + with(density) { 14.dp.toPx() } - containerTopInRootPx)
+                    .coerceIn(openTopPx, measuredSunkOffsetPx)
             isOpen -> openTopPx
             isSearchDrawerHidden -> fullHeightPx + handleHeightPx
             else -> collapsedOffsetPx
@@ -177,25 +287,63 @@ fun PassEditorDrawer(
         var isGestureDragging by remember { mutableStateOf(false) }
         var isProgrammaticTransition by remember { mutableStateOf(false) }
 
-        LaunchedEffect(isOpen, isSearchDrawerHidden) {
-            isProgrammaticTransition = true
-            offsetY.animateTo(targetOffsetPx, animationSpec = spatialSpec)
-            isProgrammaticTransition = false
+        LaunchedEffect(isOpen, containerTopInRootPx, measuredSunkOffsetPx) {
+            if (isOpen) {
+                onBaseSunkTopMeasured(containerTopInRootPx + measuredSunkOffsetPx)
+            }
+        }
+
+        // 顶部配置抽屉存在期间由其可视底边单源磁吸驱动，始终锁紧 14dp 间距
+        LaunchedEffect(isMagneticActive, targetOffsetPx) {
+            if (isMagneticActive && !isGestureDragging) {
+                offsetY.snapTo(targetOffsetPx)
+            }
+        }
+
+        // 非人为销毁兜底：若配置抽屉已不存在于组合树，强制将主编辑抽屉回位至常规位置
+        LaunchedEffect(isOpen, isAutofillConfigOpen, magneticTopDrawerBottomPx) {
+            if (isOpen && isAutofillConfigOpen && magneticTopDrawerBottomPx == null) {
+                delay(480L)
+                if (!isGestureDragging) {
+                    isProgrammaticTransition = true
+                    offsetY.animateTo(openTopPx, animationSpec = spatialSpec)
+                    isProgrammaticTransition = false
+                }
+            }
+        }
+
+        LaunchedEffect(isOpen, isSearchDrawerHidden, isMagneticActive) {
+            if (!isMagneticActive) {
+                isProgrammaticTransition = true
+                offsetY.animateTo(targetOffsetPx, animationSpec = spatialSpec)
+                isProgrammaticTransition = false
+            }
         }
 
         // 视口尺寸因键盘弹出/收起变化时直接吸附，杜绝抽屉内容闪现再变空白
         LaunchedEffect(collapsedOffsetPx, fullHeightPx) {
-            if (!isGestureDragging && !isProgrammaticTransition) {
+            if (!isGestureDragging && !isProgrammaticTransition && !isMagneticActive) {
                 offsetY.snapTo(targetOffsetPx)
             }
         }
 
         val drawerShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-        val inputBg = if (isDark) Color(0xFF1C1C1E) else Color.White
-        val pmBg = if (isDark) Color.Black else Color(0xFFF5F5F7)
-        val dividerColor = if (isDark) Color(0xFF333333) else Color(0xFFF0F0F0)
-        val borderColor = if (isDark) Color(0xFF444444) else Color(0xFFE5E5EA)
+        val inputBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White
+        val pmBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerLowest else Color(0xFFF5F5F7)
+        val cancelBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF5F5F7)
+        val dividerColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFF0F0F0)
+        val borderColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+        val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
+        val primaryText = if (isDark) MaterialTheme.colorScheme.onSurface else Color.Black
         val showDrawerContent = isOpen || isGestureDragging || (isProgrammaticTransition && offsetY.value < collapsedOffsetPx - 4f)
+        val openProgress = ((collapsedOffsetPx - offsetY.value) / (collapsedOffsetPx - openTopPx).coerceAtLeast(1f))
+            .coerceIn(0f, 1f)
+        val drawerContentAlpha = if (openProgress >= 0.5f) {
+            1f
+        } else {
+            val fadeProgress = ((0.5f - openProgress) / (0.5f - 0.04f)).coerceIn(0f, 1f)
+            cos(fadeProgress * (Math.PI / 2.0)).toFloat().coerceIn(0f, 1f)
+        }
 
         Surface(
             modifier = Modifier
@@ -205,7 +353,14 @@ fun PassEditorDrawer(
             color = inputBg,
             shadowElevation = if (isOpen) 20.dp else 8.dp
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        surfaceTopInRootPx = coords.positionInRoot().y
+                    }
+            ) {
                 // 顶部物理拉出双横线把手区 (手势跟随 + 渐近有界越界回弹 + iOS 阻尼比 1.0 带速度弹簧)
                 val velocityTracker = remember { VelocityTracker() }
                 val maxOverscrollPx = with(density) { 28.dp.toPx() }
@@ -213,7 +368,8 @@ fun PassEditorDrawer(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(isOpen, fullHeightPx, collapsedOffsetPx) {
+                        .pointerInput(isOpen, isAutofillConfigOpen, fullHeightPx, collapsedOffsetPx) {
+                            if (isAutofillConfigOpen) return@pointerInput
                             detectVerticalDragGestures(
                                 onDragStart = {
                                     isGestureDragging = true
@@ -275,7 +431,7 @@ fun PassEditorDrawer(
                             )
                         }
                         .clickable(
-                            enabled = !isOpen,
+                            enabled = !isOpen && !isAutofillConfigOpen,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) { onOpenNew() }
@@ -303,55 +459,132 @@ fun PassEditorDrawer(
                     }
 
                     if (showDrawerContent) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 25.dp, end = 25.dp, bottom = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (cachedEditingId != null) "编辑账号" else "新增账号",
-                                fontSize = dimens.text2xl,
-                                fontWeight = FontWeight.Black,
-                                color = if (isDark) Color.White else Color.Black
-                            )
-                            if (cachedEditingId != null) {
-                                val delBg = if (isDark) Color(0xFF4A1C1C) else Color(0xFFFFEBEE)
-                                val delFg = if (isDark) Color(0xFFFF8A80) else Color(0xFFD32F2F)
+                        ExemptLargeOnlyFontScale {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer { alpha = drawerContentAlpha }
+                            ) {
+                            val headerDimens = LocalLaClaveDimens.current
+                            val isAutofillConfigured = displayedUris.isNotEmpty()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 25.dp, end = 25.dp, bottom = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (cachedEditingId != null) "编辑账号" else "新增账号",
+                                        fontSize = headerDimens.text2xl,
+                                        fontWeight = FontWeight.Black,
+                                        color = primaryText,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    if (cachedEditingId != null) {
+                                        val delBg = if (isDark) Color(0xFF3A1F22) else Color(0xFFFFEBEE)
+                                        val delFg = if (isDark) Color(0xFFFF7A72) else Color(0xFFD32F2F)
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(delBg)
+                                                .jellyClickable { cachedEditingId?.let(onRequestDelete) }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Delete,
+                                                contentDescription = null,
+                                                tint = delFg,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = "删除",
+                                                fontSize = headerDimens.textSm,
+                                                fontWeight = LaClaveBoldWeight,
+                                                color = delFg,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val targetBadgeBg = when {
+                                    isAutofillConfigured -> activeAccent.copy(alpha = if (isDark) 0.18f else 0.14f)
+                                    isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                    else -> Color(0xFFF5F5F7)
+                                }
+                                val targetBadgeFg = if (isAutofillConfigured) activeAccent else mutedColor
+                                val badgeBg by animateColorAsState(
+                                    targetValue = targetBadgeBg,
+                                    animationSpec = tween(220),
+                                    label = "autofill_badge_bg"
+                                )
+                                val badgeFg by animateColorAsState(
+                                    targetValue = targetBadgeFg,
+                                    animationSpec = tween(220),
+                                    label = "autofill_badge_fg"
+                                )
+                                Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(delBg)
-                                        .jellyClickable { cachedEditingId?.let(onRequestDelete) }
-                                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .background(badgeBg)
+                                        .jellyClickable(enabled = !isAutofillConfigOpen) {
+                                            onOpenAutofillBinding(selectedColorHex)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Delete,
-                                        contentDescription = null,
-                                        tint = delFg,
-                                        modifier = Modifier.size(dimens.iconSm)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = "删除",
-                                        fontSize = dimens.textSm,
-                                        fontWeight = LaClaveBoldWeight,
-                                        color = delFg
-                                    )
+                                    AnimatedContent(
+                                        targetState = isAutofillConfigured,
+                                        transitionSpec = {
+                                            (fadeIn(tween(180)) togetherWith fadeOut(tween(110))).using(
+                                                SizeTransform(clip = false) { _, _ ->
+                                                    tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                                                }
+                                            )
+                                        },
+                                        label = "autofill_badge_content"
+                                    ) { configured ->
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = if (configured) Icons.Rounded.Link else Icons.Rounded.LinkOff,
+                                                contentDescription = null,
+                                                tint = badgeFg,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = if (configured) "自动填充" else "配置自动填充",
+                                                fontSize = headerDimens.textSm,
+                                                fontWeight = LaClaveBoldWeight,
+                                                color = badgeFg,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                         HorizontalDivider(color = dividerColor)
+                            }
+                        }
                     }
-                }
 
                 if (showDrawerContent) {
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .graphicsLayer { alpha = drawerContentAlpha }
                     ) {
                         val isCompactKeyboardViewport = maxHeight < 380.dp
                         Column(
@@ -364,14 +597,21 @@ fun PassEditorDrawer(
                         var titleBoxHeightPx by remember { mutableIntStateOf(0) }
                         val syncedFieldHeightDp = if (titleBoxHeightPx > 0) with(density) { titleBoxHeightPx.toDp() } else 46.dp
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { coords ->
+                                    val bottomInDrawer = (coords.positionInRoot().y + coords.size.height) - surfaceTopInRootPx
+                                    if (bottomInDrawer > 0f && !isAutofillConfigOpen) {
+                                        titleRowBottomInDrawerPx = bottomInDrawer
+                                    }
+                                },
                             horizontalArrangement = Arrangement.spacedBy(15.dp)
                         ) {
                             Column(modifier = Modifier.weight(1.3f)) {
-                                Text("账号标题", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = Color(0xFF8E8E93), modifier = Modifier.padding(bottom = 5.dp))
+                                Text("账号标题", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
                                 LaClaveInputBox(
                                     value = title,
-                                    onValueChange = { title = it },
+                                    onValueChange = { title = it; syncDraft(nextTitle = it) },
                                     placeholder = "如: ING Bank",
                                     isDark = isDark,
                                     minHeight = 44.dp,
@@ -381,7 +621,7 @@ fun PassEditorDrawer(
                             }
 
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("分类", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = Color(0xFF8E8E93), modifier = Modifier.padding(bottom = 5.dp))
+                                Text("分类", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
                                 if (isCustomCategory) {
                                     LaClaveInputBox(
                                         value = customCategoryName,
@@ -390,6 +630,10 @@ fun PassEditorDrawer(
                                                 customCategoryName = it
                                                 val bound = categoryColorMap[it.trim()]
                                                 if (bound != null) selectedColorHex = bound
+                                                syncDraft(
+                                                    nextCustomCatName = it,
+                                                    nextColorHex = bound ?: selectedColorHex
+                                                )
                                             } else {
                                                 onShowAlert("分类名称最多只能输入 5 个字")
                                             }
@@ -402,7 +646,7 @@ fun PassEditorDrawer(
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
                                                 contentDescription = "取消自定义",
-                                                tint = Color(0xFF8E8E93),
+                                                tint = mutedColor,
                                                 modifier = Modifier
                                                     .align(Alignment.CenterEnd)
                                                     .padding(end = 10.dp)
@@ -410,7 +654,13 @@ fun PassEditorDrawer(
                                                     .jellyClickable {
                                                         isCustomCategory = false
                                                         selectedCategory = "银行"
-                                                        selectedColorHex = categoryColorMap["银行"] ?: fallbackColor
+                                                        val resetColor = categoryColorMap["银行"] ?: fallbackColor
+                                                        selectedColorHex = resetColor
+                                                        syncDraft(
+                                                            nextSelectedCat = "银行",
+                                                            nextIsCustomCat = false,
+                                                            nextColorHex = resetColor
+                                                        )
                                                     }
                                             )
                                         }
@@ -443,7 +693,7 @@ fun PassEditorDrawer(
                                             Icon(
                                                 imageVector = if (catMenuExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                                 contentDescription = null,
-                                                tint = Color(0xFF8E8E93),
+                                                tint = mutedColor,
                                                 modifier = Modifier.size(dimens.iconBase)
                                             )
                                         }
@@ -456,7 +706,7 @@ fun PassEditorDrawer(
                                             val shadowPadBottom = 22.dp
                                             val popupOffsetX = with(density) { (-shadowPadX).roundToPx() }
                                             val popupOffsetY = with(density) { (syncedFieldHeightDp + 8.dp - shadowPadTop).roundToPx() }
-                                            val dropDividerColor = if (isDark) Color(0xFF333333) else Color(0xFFE5E5EA)
+                                            val dropDividerColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
                                             Popup(
                                                 alignment = Alignment.TopStart,
                                                 offset = IntOffset(popupOffsetX, popupOffsetY),
@@ -498,8 +748,14 @@ fun PassEditorDrawer(
                                                                                 if (!categoryColorMap.containsKey(cat) && isOverloaded) {
                                                                                     onShowAlert("色盘已全部分配！现开放自由选择。")
                                                                                 }
-                                                                                selectedColorHex = categoryColorMap[cat] ?: fallbackColor
+                                                                                val nextHex = categoryColorMap[cat] ?: fallbackColor
+                                                                                selectedColorHex = nextHex
                                                                                 catMenuExpanded = false
+                                                                                syncDraft(
+                                                                                    nextSelectedCat = cat,
+                                                                                    nextIsCustomCat = false,
+                                                                                    nextColorHex = nextHex
+                                                                                )
                                                                             }
                                                                             .padding(horizontal = 18.dp, vertical = 14.dp)
                                                                     ) {
@@ -507,7 +763,7 @@ fun PassEditorDrawer(
                                                                             text = cat,
                                                                             fontSize = dimens.textBase,
                                                                             fontWeight = if (isSel) LaClaveBoldWeight else FontWeight.Normal,
-                                                                            color = if (isSel && categoryColorMap.containsKey(cat)) parseHexColor(categoryColorMap[cat]) else MaterialTheme.colorScheme.onSurface
+                                                                            color = if (isSel && categoryColorMap.containsKey(cat)) parseHexColor(categoryColorMap[cat], isDark = isDark) else MaterialTheme.colorScheme.onSurface
                                                                         )
                                                                     }
                                                                     HorizontalDivider(color = dropDividerColor)
@@ -521,6 +777,11 @@ fun PassEditorDrawer(
                                                                             customCategoryName = ""
                                                                             selectedColorHex = fallbackColor
                                                                             catMenuExpanded = false
+                                                                            syncDraft(
+                                                                                nextIsCustomCat = true,
+                                                                                nextCustomCatName = "",
+                                                                                nextColorHex = fallbackColor
+                                                                            )
                                                                         }
                                                                         .padding(horizontal = 18.dp, vertical = 14.dp)
                                                                 ) {
@@ -542,13 +803,16 @@ fun PassEditorDrawer(
                                 text = if (isOverloaded) "标记颜色 (限制解除)" else "标记颜色 (与分类绑定)",
                                 fontSize = dimens.textSm,
                                 fontWeight = LaClaveBoldWeight,
-                                color = Color(0xFF8E8E93),
+                                color = mutedColor,
                                 modifier = Modifier.padding(bottom = 5.dp)
                             )
                             ColorPaletteGrid(
                                 selectedColorHex = selectedColorHex,
                                 disabledColors = disabledPaletteColors,
-                                onSelectColor = { selectedColorHex = it },
+                                onSelectColor = {
+                                    selectedColorHex = it
+                                    syncDraft(nextColorHex = it)
+                                },
                                 onDisabledClick = {
                                     onShowAlert(if (boundColorHex != null) "已被绑定颜色" else "已被其他分类占用")
                                 },
@@ -557,10 +821,10 @@ fun PassEditorDrawer(
                         }
 
                         Column {
-                            Text("账号", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = Color(0xFF8E8E93), modifier = Modifier.padding(bottom = 5.dp))
+                            Text("账号", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
                             LaClaveInputBox(
                                 value = account,
-                                onValueChange = { account = it },
+                                onValueChange = { account = it; syncDraft(nextAccount = it) },
                                 placeholder = "用户名/邮箱/手机号",
                                 isDark = isDark,
                                 minHeight = 44.dp
@@ -568,10 +832,10 @@ fun PassEditorDrawer(
                         }
 
                         Column {
-                            Text("密码", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = Color(0xFF8E8E93), modifier = Modifier.padding(bottom = 5.dp))
+                            Text("密码", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
                             LaClaveInputBox(
                                 value = password,
-                                onValueChange = { password = it },
+                                onValueChange = { password = it; syncDraft(nextPassword = it) },
                                 placeholder = "自定义/随机",
                                 isDark = isDark,
                                 minHeight = 44.dp,
@@ -585,7 +849,11 @@ fun PassEditorDrawer(
                                             .shadow(4.dp, RoundedCornerShape(10.dp), ambientColor = activeAccent, spotColor = activeAccent)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(activeAccent)
-                                            .jellyClickable { password = PasswordGenerator.generate() }
+                                            .jellyClickable {
+                                                val generated = PasswordGenerator.generate()
+                                                password = generated
+                                                syncDraft(nextPassword = generated)
+                                            }
                                             .padding(horizontal = 16.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -593,7 +861,7 @@ fun PassEditorDrawer(
                                             text = "随机",
                                             fontSize = dimens.textSm,
                                             fontWeight = LaClaveBoldWeight,
-                                            color = Color.White
+                                            color = onAccentColor(isDark)
                                         )
                                     }
                                 }
@@ -607,12 +875,14 @@ fun PassEditorDrawer(
                                 Modifier.weight(1f).fillMaxWidth()
                             }
                         ) {
-                            Text("附加信息 (最多 8 行)", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = Color(0xFF8E8E93), modifier = Modifier.padding(bottom = 5.dp))
+                            Text("附加信息 (最多 8 行)", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
                             LaClaveInputBox(
                                 value = extra,
                                 onValueChange = {
-                                    if (it.lines().size <= 8) extra = it
-                                    else onShowAlert("最多输入 8 行")
+                                    if (it.lines().size <= 8) {
+                                        extra = it
+                                        syncDraft(nextExtra = it)
+                                    } else onShowAlert("最多输入 8 行")
                                 },
                                 placeholder = "如密保问题...",
                                 isDark = isDark,
@@ -634,7 +904,7 @@ fun PassEditorDrawer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .imePadding()
+                            .then(if (!isAutofillConfigOpen) Modifier.imePadding() else Modifier)
                             .padding(horizontal = 25.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
@@ -642,7 +912,7 @@ fun PassEditorDrawer(
                         Box(
                             modifier = btnModifier
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(pmBg)
+                                .background(cancelBg)
                                 .jellyClickable(onClick = onDismiss)
                                 .then(if (fontMode != "large") Modifier.padding(vertical = 15.dp) else Modifier),
                             contentAlignment = Alignment.Center
@@ -651,7 +921,7 @@ fun PassEditorDrawer(
                                 text = "取消",
                                 fontSize = dimens.textLg,
                                 fontWeight = LaClaveBoldWeight,
-                                color = if (isDark) Color.White else Color.Black
+                                color = primaryText
                             )
                         }
                         Box(
@@ -673,7 +943,8 @@ fun PassEditorDrawer(
                                         account = account.trim(),
                                         password = password,
                                         extra = extra.trim(),
-                                        updatedAt = System.currentTimeMillis()
+                                        updatedAt = System.currentTimeMillis(),
+                                        uris = cachedUris
                                     )
                                     onSave(note)
                                 }
@@ -684,11 +955,27 @@ fun PassEditorDrawer(
                                 text = "确认保存",
                                 fontSize = dimens.textLg,
                                 fontWeight = LaClaveBoldWeight,
-                                color = Color.White
+                                color = onAccentColor(isDark)
                             )
                         }
                     }
                 }
+            }
+            if (isAutofillConfigOpen) {
+                // 配置抽屉展开期间彻底封锁原抽屉内部一切触控与编辑
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(10f)
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                )
+            }
             }
         }
     }

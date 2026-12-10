@@ -23,11 +23,11 @@ object SecureClipboardManager {
     private var lastCopiedTimestamp: Long = 0L
     private var clearRunnable: Runnable? = null
 
-    fun copySensitive(context: Context, text: String): Boolean {
+    fun copySensitive(context: Context, text: String, markSensitive: Boolean = true): Boolean {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
         return try {
             val clipData = ClipData.newPlainText(SENSITIVE_CLIP_LABEL, text)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (markSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 clipData.description.extras = PersistableBundle().apply {
                     putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
                 }

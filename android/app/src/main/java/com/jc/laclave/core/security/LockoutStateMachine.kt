@@ -21,9 +21,24 @@ object LockoutStateMachine {
     const val LOCKOUT_5_FAILURES_MS = 60_000L
     const val LOCKOUT_10_FAILURES_MS = 180_000L
 
-    fun checkIsLocked(state: LockoutStateDto, nowMs: Long = System.currentTimeMillis()): LockStatus {
-        if (state.lockedUntil > nowMs) {
-            val remaining = ceil((state.lockedUntil - nowMs) / 1000.0).toInt().coerceAtLeast(1)
+    fun checkIsLocked(
+        state: LockoutStateDto,
+        nowMs: Long = System.currentTimeMillis(),
+        elapsedRealtimeMs: Long? = null,
+        bootCount: Int? = null
+    ): LockStatus {
+        val sameBoot = bootCount == null || state.bootCount == 0 || state.bootCount == bootCount
+        val monotonicRemainingMs = if (
+            elapsedRealtimeMs != null &&
+            state.lockedElapsedDeadlineMs > 0L &&
+            sameBoot
+        ) {
+            state.lockedElapsedDeadlineMs - elapsedRealtimeMs
+        } else null
+
+        val remainingMs = monotonicRemainingMs ?: (state.lockedUntil - nowMs)
+        if (remainingMs > 0L) {
+            val remaining = ceil(remainingMs / 1000.0).toInt().coerceAtLeast(1)
             return LockStatus(isLocked = true, remainingSeconds = remaining)
         }
         return LockStatus(isLocked = false, remainingSeconds = 0)
@@ -31,19 +46,28 @@ object LockoutStateMachine {
 
     fun recordFailedAttempt(
         currentState: LockoutStateDto,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        elapsedRealtimeMs: Long? = null,
+        bootCount: Int? = null
     ): Pair<LockoutStateDto, LockStatus> {
         val newAttempts = currentState.failedAttempts + 1
-        val newLockedUntil = when {
-            newAttempts >= 10 -> nowMs + LOCKOUT_10_FAILURES_MS
-            newAttempts == 5 -> nowMs + LOCKOUT_5_FAILURES_MS
+        val lockDurationMs = when {
+            newAttempts >= 10 -> LOCKOUT_10_FAILURES_MS
+            newAttempts == 5 -> LOCKOUT_5_FAILURES_MS
             else -> 0L
         }
+        val newLockedUntil = if (lockDurationMs > 0L) nowMs + lockDurationMs else 0L
+        val newElapsedDeadline = if (lockDurationMs > 0L && elapsedRealtimeMs != null) {
+            elapsedRealtimeMs + lockDurationMs
+        } else 0L
+        val newBootCount = if (lockDurationMs > 0L && bootCount != null) bootCount else 0
         val newState = LockoutStateDto(
             failedAttempts = newAttempts,
-            lockedUntil = newLockedUntil
+            lockedUntil = newLockedUntil,
+            lockedElapsedDeadlineMs = newElapsedDeadline,
+            bootCount = newBootCount
         )
-        return newState to checkIsLocked(newState, nowMs)
+        return newState to checkIsLocked(newState, nowMs, elapsedRealtimeMs, bootCount)
     }
 
     fun recordSuccess(): LockoutStateDto = LockoutStateDto(failedAttempts = 0, lockedUntil = 0L)

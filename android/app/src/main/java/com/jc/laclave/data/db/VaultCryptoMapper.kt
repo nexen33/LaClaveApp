@@ -5,6 +5,7 @@ import com.jc.laclave.core.crypto.CryptoJson
 import com.jc.laclave.core.crypto.PassNoteDto
 import com.jc.laclave.data.db.entities.CategoryEntity
 import com.jc.laclave.data.db.entities.VaultEntryEntity
+import com.jc.laclave.data.db.entities.VaultEntryUriEntity
 import com.jc.laclave.data.vault.VibrantColors
 import kotlinx.serialization.encodeToString
 
@@ -72,9 +73,50 @@ object VaultCryptoMapper {
         }
     }
 
+    /**
+     * 派生 URI 索引专用 HMAC 密钥并计算加盐盲索引（调用方无需手动管理中间密钥生命周期）
+     */
+    fun computeUriHash(dekBytes: ByteArray, normalizedUri: String): String {
+        val uriIndexKey = AesGcmCipher.deriveHkdfSha256(
+            ikm = dekBytes,
+            info = AesGcmCipher.URI_INDEX_HKDF_INFO.toByteArray(Charsets.UTF_8)
+        )
+        return try {
+            AesGcmCipher.computeHmacSha256Hex(uriIndexKey, normalizedUri)
+        } finally {
+            AesGcmCipher.wipe(uriIndexKey)
+        }
+    }
+
+    fun toUriEntity(
+        entryId: Long,
+        normalizedUri: String,
+        uriType: Int,
+        dekBytes: ByteArray,
+        isAutoLearned: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): VaultEntryUriEntity {
+        return VaultEntryUriEntity(
+            entryId = entryId,
+            uriValue = encryptField(dekBytes, normalizedUri),
+            uriType = uriType,
+            uriHash = computeUriHash(dekBytes, normalizedUri),
+            isAutoLearned = isAutoLearned,
+            lastMatchedAt = nowMs
+        )
+    }
+
+    fun decryptUriValue(entity: VaultEntryUriEntity, dekBytes: ByteArray): String =
+        decryptField(dekBytes, entity.uriValue)
+
     fun computeCanonicalNotesSha256(notes: List<PassNoteDto>): String {
         val sorted = notes
-            .map { it.copy(category = it.category.ifBlank { "未分类" }) }
+            .map {
+                it.copy(
+                    category = it.category.ifBlank { "未分类" },
+                    uris = it.uris.distinct().sorted()
+                )
+            }
             .sortedBy { it.id }
         return AesGcmCipher.computeSha256Hex(CryptoJson.compact.encodeToString(sorted))
     }

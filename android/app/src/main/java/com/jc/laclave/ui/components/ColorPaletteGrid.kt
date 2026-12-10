@@ -43,8 +43,8 @@ fun ColorPaletteGrid(
 ) {
     val allUsed = disabledColors.size >= VibrantColors.PALETTE.size
     val rows = VibrantColors.PALETTE.chunked(8)
-    val bgColor = if (isDark) Color.Black else Color(0xFFF5F5F7)
-    val borderColor = if (isDark) Color(0xFF444444) else Color(0xFFE5E5EA)
+    val bgColor = if (isDark) MaterialTheme.colorScheme.surfaceContainerLowest else Color(0xFFF5F5F7)
+    val borderColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
 
     Column(
         modifier = modifier
@@ -78,7 +78,7 @@ fun ColorPaletteGrid(
                             .scale(scale)
                             .alpha(if (isDisabled) 0.2f else 1f)
                             .clip(CircleShape)
-                            .background(parseHexColor(hex))
+                            .background(parseHexColor(hex, isDark = isDark))
                             .border(
                                 width = 3.dp,
                                 color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,

@@ -5,6 +5,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Arrays
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.io.encoding.Base64
@@ -26,6 +27,8 @@ object AesGcmCipher {
     const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
     const val GCM_TAG_LENGTH_BITS = 128
     const val GCM_IV_LENGTH_BYTES = 12
+    const val URI_INDEX_HKDF_INFO = "laclave-uri-hmac-v1"
+    private const val HMAC_SHA256_ALGO = "HmacSHA256"
 
     private val secureRandom = SecureRandom()
 
@@ -71,6 +74,59 @@ object AesGcmCipher {
     fun computeSha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         return bytesToHex(digest)
+    }
+
+    fun computeHmacSha256(keyBytes: ByteArray, data: ByteArray): ByteArray {
+        val mac = Mac.getInstance(HMAC_SHA256_ALGO)
+        mac.init(SecretKeySpec(keyBytes, HMAC_SHA256_ALGO))
+        return mac.doFinal(data)
+    }
+
+    fun computeHmacSha256Hex(keyBytes: ByteArray, message: String): String {
+        val bytes = message.toByteArray(Charsets.UTF_8)
+        return try {
+            bytesToHex(computeHmacSha256(keyBytes, bytes))
+        } finally {
+            wipe(bytes)
+        }
+    }
+
+    /**
+     * RFC 5869 HKDF-SHA256 密钥派生：确保 URI 索引 HMAC 密钥与 AES 数据加密密钥严格隔离
+     */
+    fun deriveHkdfSha256(
+        ikm: ByteArray,
+        info: ByteArray,
+        salt: ByteArray = ByteArray(32),
+        length: Int = 32
+    ): ByteArray {
+        require(length in 1..(255 * 32)) { "HKDF 输出长度超出范围: $length" }
+        val effectiveSalt = if (salt.isEmpty()) ByteArray(32) else salt
+        val prk = computeHmacSha256(effectiveSalt, ikm)
+        val okm = ByteArray(length)
+        var t = ByteArray(0)
+        try {
+            var offset = 0
+            var counter = 1
+            while (offset < length) {
+                val mac = Mac.getInstance(HMAC_SHA256_ALGO)
+                mac.init(SecretKeySpec(prk, HMAC_SHA256_ALGO))
+                mac.update(t)
+                mac.update(info)
+                mac.update(counter.toByte())
+                val nextT = mac.doFinal()
+                wipe(t)
+                t = nextT
+                val toCopy = minOf(t.size, length - offset)
+                System.arraycopy(t, 0, okm, offset, toCopy)
+                offset += toCopy
+                counter++
+            }
+            return okm
+        } finally {
+            wipe(prk)
+            wipe(t)
+        }
     }
 
     fun bytesToHex(bytes: ByteArray): String {

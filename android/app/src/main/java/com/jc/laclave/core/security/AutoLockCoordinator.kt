@@ -27,6 +27,7 @@ class AutoLockCoordinator(
 
     private var inactivityJob: Job? = null
     private var autoExitJob: Job? = null
+    private var backgroundLockJob: Job? = null
     private var backgroundTimestampMs: Long = 0L
     private var lastUserActivityMs: Long = 0L
 
@@ -64,9 +65,24 @@ class AutoLockCoordinator(
         backgroundTimestampMs = clock()
         inactivityJob?.cancel()
         autoExitJob?.cancel()
+        backgroundLockJob?.cancel()
+        backgroundLockJob = if (!isSystemIntentActive) {
+            scope.launch {
+                delay(BACKGROUND_LOCK_TIMEOUT_MS)
+                if (!isSystemIntentActive && backgroundTimestampMs > 0L) {
+                    backgroundTimestampMs = 0L
+                    onLockedCleanup()
+                    onLock(false)
+                }
+            }
+        } else {
+            null
+        }
     }
 
     fun onAppForeground() {
+        backgroundLockJob?.cancel()
+        backgroundLockJob = null
         val elapsed = if (backgroundTimestampMs > 0L) clock() - backgroundTimestampMs else 0L
         val shouldLock = backgroundTimestampMs > 0L &&
             elapsed > BACKGROUND_LOCK_TIMEOUT_MS &&
@@ -86,6 +102,8 @@ class AutoLockCoordinator(
         inactivityJob = null
         autoExitJob?.cancel()
         autoExitJob = null
+        backgroundLockJob?.cancel()
+        backgroundLockJob = null
     }
 
     private fun scheduleInactivityLock(isNewEntryDrawerOpen: Boolean) {

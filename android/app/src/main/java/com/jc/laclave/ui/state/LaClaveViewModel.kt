@@ -2,8 +2,12 @@ package com.jc.laclave.ui.state
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.jc.laclave.LaClaveApp
+import com.jc.laclave.core.autofill.InstalledAppCatalog
 import com.jc.laclave.core.crypto.AesGcmCipher
 import com.jc.laclave.core.crypto.KeystoreEnvelopeManager
 import com.jc.laclave.core.crypto.PassNoteDto
@@ -14,11 +18,10 @@ import com.jc.laclave.core.security.LockoutStateMachine
 import com.jc.laclave.core.security.SecureClipboardManager
 import com.jc.laclave.data.backup.BackupCryptoService
 import com.jc.laclave.data.backup.PublicBackupStorage
-import com.jc.laclave.data.db.LaClaveDatabase
 import com.jc.laclave.data.parser.SmartParagraphParser
 import com.jc.laclave.data.prefs.AppPreferencesRepo
 import com.jc.laclave.data.prefs.AppSettings
-import com.jc.laclave.data.vault.VaultRepository
+import com.jc.laclave.data.vault.VibrantColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -38,15 +41,18 @@ import kotlinx.coroutines.withContext
 @OptIn(FlowPreview::class)
 class LaClaveViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val db = LaClaveDatabase.getInstance(application)
-    private val prefsRepo = AppPreferencesRepo(application)
-    private val vaultRepo = VaultRepository(db.vaultDao())
-    private val pinVerifyMutex = Mutex()
+    private val app = LaClaveApp.from(application)
+    private val db = app.database
+    private val prefsRepo = app.prefsRepo
+    private val vaultRepo = app.vaultRepo
+    private val pinVerifyMutex = app.pinVerifyMutex
     private val exportPayloadMutex = Mutex()
 
     private var alertJob: Job? = null
     private var lockoutTickJob: Job? = null
     private var pendingExportContent: String? = null
+    private var hasCompletedFirstSetupCached = false
+    private var hasActiveEntriesCached = false
 
     var onRequestAppExit: (() -> Unit)? = null
 
@@ -71,8 +77,55 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                 showAlert("安全密码库加载失败，请使用离线备份恢复", isBottom = true)
             }
             refreshLockoutStatus()
-            val isDefault = prefsRepo.getPinAuth() == null
-            _uiState.update { it.copy(isMigrationReady = true, isDefaultPin = isDefault) }
+            val hasEntries = withContext(Dispatchers.IO) { db.vaultDao().hasActiveEntries() }
+            var firstSetupDone = prefsRepo.hasCompletedFirstSetup()
+            if (hasEntries && !firstSetupDone) {
+                prefsRepo.markFirstSetupCompleted()
+                firstSetupDone = true
+            }
+            hasActiveEntriesCached = hasEntries
+            hasCompletedFirstSetupCached = firstSetupDone
+            val isDefaultFlag = prefsRepo.getIsDefaultPinFlag()
+            val initialIsDefault = isDefaultFlag ?: false
+            _uiState.update {
+                it.copy(
+                    isMigrationReady = true,
+                    isDefaultPin = initialIsDefault,
+                    showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                        isDefaultPin = initialIsDefault,
+                        hasCompletedFirstSetup = firstSetupDone,
+                        hasActiveEntries = hasEntries
+                    )
+                )
+            }
+            if (isDefaultFlag == null) {
+                viewModelScope.launch {
+                    val pinAuth = prefsRepo.getPinAuth()
+                    val is1234 = if (pinAuth == null) {
+                        true
+                    } else {
+                        withContext(Dispatchers.Default) {
+                            val chars = "1234".toCharArray()
+                            try {
+                                PinAuthEngine.verifyPinAuth(chars, pinAuth)
+                            } finally {
+                                AesGcmCipher.wipe(chars)
+                            }
+                        }
+                    }
+                    prefsRepo.saveIsDefaultPinFlag(is1234)
+                    _uiState.update {
+                        it.copy(
+                            isDefaultPin = is1234,
+                            showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                                isDefaultPin = is1234,
+                                hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                                hasActiveEntries = hasActiveEntriesCached
+                            )
+                        )
+                    }
+                }
+            }
         }
 
         viewModelScope.launch {
@@ -83,7 +136,18 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             vaultRepo.notes.collect { notes ->
-                _uiState.update { it.copy(notes = notes) }
+                _uiState.update { state ->
+                    val nextHasEntries = if (state.isAuthPassed) notes.isNotEmpty() else hasActiveEntriesCached
+                    hasActiveEntriesCached = nextHasEntries
+                    state.copy(
+                        notes = notes,
+                        showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                            isDefaultPin = state.isDefaultPin,
+                            hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                            hasActiveEntries = nextHasEntries
+                        )
+                    )
+                }
             }
         }
 
@@ -97,9 +161,17 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun readBootCount(): Int = runCatching {
+        Settings.Global.getInt(getApplication<Application>().contentResolver, Settings.Global.BOOT_COUNT, 0)
+    }.getOrDefault(0)
+
     private suspend fun refreshLockoutStatus() {
         val state = prefsRepo.getLockoutState()
-        val status = LockoutStateMachine.checkIsLocked(state)
+        val status = LockoutStateMachine.checkIsLocked(
+            state = state,
+            elapsedRealtimeMs = SystemClock.elapsedRealtime(),
+            bootCount = readBootCount()
+        )
         _uiState.update {
             it.copy(
                 isLockedOut = status.isLocked,
@@ -117,7 +189,11 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
         lockoutTickJob = viewModelScope.launch {
             while (true) {
                 delay(1000L)
-                val status = LockoutStateMachine.checkIsLocked(prefsRepo.getLockoutState())
+                val status = LockoutStateMachine.checkIsLocked(
+                    state = prefsRepo.getLockoutState(),
+                    elapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                    bootCount = readBootCount()
+                )
                 _uiState.update {
                     it.copy(isLockedOut = status.isLocked, lockoutRemainingSeconds = status.remainingSeconds)
                 }
@@ -128,7 +204,11 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
 
     fun onBiometricAuthenticated() {
         viewModelScope.launch {
-            val status = LockoutStateMachine.checkIsLocked(prefsRepo.getLockoutState())
+            val status = LockoutStateMachine.checkIsLocked(
+                state = prefsRepo.getLockoutState(),
+                elapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                bootCount = readBootCount()
+            )
             if (status.isLocked) {
                 showAlert("系统安全锁定中，请等待 ${status.remainingSeconds} 秒！", isBottom = true)
                 openPinDialog(PinModalMode.VERIFY_LAUNCH)
@@ -155,6 +235,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(isAuthPassed = true, isAutoLocked = false, pinDialog = PinDialogState())
             }
             autoLock.onUnlocked(newDrawer)
+            InstalledAppCatalog.preloadAfterUnlock(viewModelScope, getApplication())
         } catch (_: Exception) {
             showAlert("无法解密本地密码库，请使用离线备份恢复", isBottom = true)
         } finally {
@@ -167,7 +248,13 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
             pinVerifyMutex.withLock {
                 val dlg = _uiState.value.pinDialog
                 val snapshot = prefsRepo.getPinVerifySnapshot()
-                val status = LockoutStateMachine.checkIsLocked(snapshot.lockout)
+                val elapsedNow = SystemClock.elapsedRealtime()
+                val bootCount = readBootCount()
+                val status = LockoutStateMachine.checkIsLocked(
+                    state = snapshot.lockout,
+                    elapsedRealtimeMs = elapsedNow,
+                    bootCount = bootCount
+                )
                 if (status.isLocked) {
                     showAlert("连续错误过多，系统已锁定 ${status.remainingSeconds} 秒！", isBottom = true)
                     return@withLock
@@ -196,7 +283,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                                     pinDialog = it.pinDialog.copy(isVerifying = false, isVerifiedSuccess = true)
                                 )
                             }
-                            viewModelScope.launch { prefsRepo.saveLockoutState(LockoutStateMachine.recordSuccess()) }
+                            prefsRepo.saveLockoutState(LockoutStateMachine.recordSuccess())
                             when (dlg.mode) {
                                 PinModalMode.VERIFY_LAUNCH -> unlockVaultAndEnter(prefetchedWrap)
                                 PinModalMode.CHANGE_OLD -> _uiState.update {
@@ -208,7 +295,11 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                                 else -> Unit
                             }
                         } else {
-                            val (nextState, nextStatus) = LockoutStateMachine.recordFailedAttempt(snapshot.lockout)
+                            val (nextState, nextStatus) = LockoutStateMachine.recordFailedAttempt(
+                                currentState = snapshot.lockout,
+                                elapsedRealtimeMs = elapsedNow,
+                                bootCount = bootCount
+                            )
                             _uiState.update {
                                 it.copy(
                                     isLockedOut = nextStatus.isLocked,
@@ -219,7 +310,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                                     )
                                 )
                             }
-                            viewModelScope.launch { prefsRepo.saveLockoutState(nextState) }
+                            prefsRepo.saveLockoutState(nextState)
                             if (nextStatus.isLocked) {
                                 startLockoutTicker()
                                 showAlert("连续错误过多，系统已锁定 ${nextStatus.remainingSeconds} 秒！", isBottom = true)
@@ -248,11 +339,23 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                             try {
                                 val newAuth = withContext(Dispatchers.Default) { PinAuthEngine.derivePinAuth(chars) }
                                 prefsRepo.savePinAuth(newAuth)
+                                val is1234 = rawPin == "1234"
+                                prefsRepo.saveIsDefaultPinFlag(is1234)
                                 val newLen = dlg.targetLength
                                 if (newLen != null) {
                                     prefsRepo.updateSettings { it.copy(pinLength = newLen) }
                                 }
-                                _uiState.update { it.copy(pinDialog = PinDialogState(), isDefaultPin = false) }
+                                _uiState.update {
+                                    it.copy(
+                                        pinDialog = PinDialogState(),
+                                        isDefaultPin = is1234,
+                                        showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                                            isDefaultPin = is1234,
+                                            hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                                            hasActiveEntries = hasActiveEntriesCached
+                                        )
+                                    )
+                                }
                                 showAlert(if (newLen != null) "标准与密码均已更新！" else "密码修改成功！", isBottom = false)
                             } finally {
                                 AesGcmCipher.wipe(chars)
@@ -277,6 +380,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     fun lockApp(isAutoLocked: Boolean) {
         autoLock.onLockedCleanup()
         viewModelScope.launch { vaultRepo.lockAndWipeMemory() }
+        // 对齐 v1.1.5 并延展至配置抽屉：锁定时保留编辑态与配置自动填充未保存草稿，解锁后无缝恢复
         _uiState.update {
             it.copy(
                 isAuthPassed = false,
@@ -284,12 +388,11 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                 visiblePasswordIds = emptySet(),
                 expandedHomeCardId = null,
                 expandedVaultCardIds = emptySet(),
-                isEditorOpen = false,
-                editingNoteId = null,
                 deleteConfirmNoteId = null,
                 quickMoveNoteId = null,
                 editingCategoryName = null,
                 showAboutDialog = false,
+                showAutofillGuideDialog = false,
                 showColorReassignConfirm = false,
                 showBioDisableConfirm = false,
                 pinDialog = PinDialogState(),
@@ -305,7 +408,17 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectTab(tab: MainTab) {
         _uiState.update {
-            it.copy(activeTab = tab, expandedHomeCardId = null, isEditorOpen = false, editingNoteId = null)
+            it.copy(
+                activeTab = tab,
+                expandedHomeCardId = null,
+                isEditorOpen = false,
+                editingNoteId = null,
+                editorUris = emptyList(),
+                editorDraft = null,
+                showAutofillBindingDialog = false,
+                autofillBindingAccentHex = null,
+                autofillBindingDraftUris = null
+            )
         }
         autoLock.onSceneChanged(_uiState.value.isAuthPassed, false)
     }
@@ -347,19 +460,127 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openEditor(noteId: Long? = null) {
-        _uiState.update { it.copy(isEditorOpen = true, editingNoteId = noteId) }
+        InstalledAppCatalog.refreshIncrementalAsync(viewModelScope, getApplication())
+        val notesSnapshot = _uiState.value.notes
+        val targetNote = noteId?.let { id -> notesSnapshot.find { it.id == id } }
+        val initialUris = targetNote?.uris.orEmpty()
+        val categoryColorMap = linkedMapOf<String, String>()
+        notesSnapshot.forEach { n ->
+            if (!categoryColorMap.containsKey(n.category)) {
+                categoryColorMap[n.category] = n.color ?: VibrantColors.PALETTE[0]
+            }
+        }
+        val usedColors = categoryColorMap.values.toSet()
+        val fallbackColor = VibrantColors.PALETTE.firstOrNull { it !in usedColors } ?: VibrantColors.PALETTE[0]
+        val initialCategory = targetNote?.category ?: "银行"
+        val initialColor = targetNote?.color ?: categoryColorMap[initialCategory] ?: fallbackColor
+        val initialDraft = EditorDraft(
+            editingNoteId = noteId,
+            title = targetNote?.title ?: "",
+            selectedCategory = initialCategory,
+            isCustomCategory = false,
+            customCategoryName = "",
+            selectedColorHex = initialColor,
+            account = targetNote?.account ?: "",
+            password = targetNote?.password ?: "",
+            extra = targetNote?.extra ?: ""
+        )
+        _uiState.update {
+            it.copy(
+                isEditorOpen = true,
+                editingNoteId = noteId,
+                editorUris = initialUris,
+                editorDraft = initialDraft,
+                showAutofillBindingDialog = false,
+                autofillBindingAccentHex = null,
+                autofillBindingDraftUris = null
+            )
+        }
         autoLock.onSceneChanged(_uiState.value.isAuthPassed, noteId == null)
     }
 
+    fun updateEditorDraft(draft: EditorDraft) {
+        _uiState.update {
+            if (!it.isEditorOpen) it else it.copy(editorDraft = draft)
+        }
+    }
+
     fun closeEditor() {
-        _uiState.update { it.copy(isEditorOpen = false, editingNoteId = null) }
+        _uiState.update {
+            it.copy(
+                isEditorOpen = false,
+                editingNoteId = null,
+                editorUris = emptyList(),
+                editorDraft = null,
+                showAutofillBindingDialog = false,
+                autofillBindingAccentHex = null,
+                autofillBindingDraftUris = null
+            )
+        }
         autoLock.onSceneChanged(_uiState.value.isAuthPassed, false)
+    }
+
+    fun openAutofillBindingDialog(accentHex: String) {
+        _uiState.update {
+            it.copy(
+                showAutofillBindingDialog = true,
+                autofillBindingAccentHex = accentHex,
+                autofillBindingDraftUris = it.editorUris
+            )
+        }
+    }
+
+    fun updateAutofillBindingDraftUris(uris: List<String>) {
+        _uiState.update {
+            if (!it.showAutofillBindingDialog) it else it.copy(autofillBindingDraftUris = uris.distinct())
+        }
+    }
+
+    fun closeAutofillBindingDialog() {
+        _uiState.update {
+            it.copy(
+                showAutofillBindingDialog = false,
+                autofillBindingAccentHex = null,
+                autofillBindingDraftUris = null
+            )
+        }
+    }
+
+    fun updateEditorUris(uris: List<String>) {
+        _uiState.update {
+            it.copy(
+                editorUris = uris.distinct(),
+                showAutofillBindingDialog = false,
+                autofillBindingAccentHex = null,
+                autofillBindingDraftUris = null
+            )
+        }
     }
 
     fun saveNote(note: PassNoteDto) {
         viewModelScope.launch {
             vaultRepo.upsertNote(note)
-            _uiState.update { it.copy(isEditorOpen = false, editingNoteId = null) }
+            if (!hasCompletedFirstSetupCached) {
+                prefsRepo.markFirstSetupCompleted()
+                hasCompletedFirstSetupCached = true
+            }
+            hasActiveEntriesCached = true
+            _uiState.update {
+                it.copy(
+                    isEditorOpen = false,
+                    editingNoteId = null,
+                    editorUris = emptyList(),
+                    editorDraft = null,
+                    showAutofillBindingDialog = false,
+                    autofillBindingAccentHex = null,
+                    autofillBindingDraftUris = null,
+                    showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                        isDefaultPin = it.isDefaultPin,
+                        hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                        hasActiveEntries = true
+                    )
+                )
+            }
             autoLock.onSceneChanged(_uiState.value.isAuthPassed, false)
             showAlert("已保存", isBottom = true)
         }
@@ -373,8 +594,24 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
         val id = _uiState.value.deleteConfirmNoteId ?: return
         viewModelScope.launch {
             vaultRepo.deleteNote(id)
+            val hasEntries = withContext(Dispatchers.IO) { db.vaultDao().hasActiveEntries() }
+            hasActiveEntriesCached = hasEntries
             _uiState.update {
-                it.copy(deleteConfirmNoteId = null, isEditorOpen = false, editingNoteId = null)
+                it.copy(
+                    deleteConfirmNoteId = null,
+                    isEditorOpen = false,
+                    editingNoteId = null,
+                    editorUris = emptyList(),
+                    editorDraft = null,
+                    showAutofillBindingDialog = false,
+                    autofillBindingAccentHex = null,
+                    autofillBindingDraftUris = null,
+                    showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                        isDefaultPin = it.isDefaultPin,
+                        hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                        hasActiveEntries = hasEntries
+                    )
+                )
             }
             autoLock.onSceneChanged(_uiState.value.isAuthPassed, false)
             showAlert("账号已删除", isBottom = true)
@@ -539,8 +776,24 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                     BackupCryptoService.importBackupSmart(raw, pwdChars)
                 }
                 vaultRepo.mergeImportedNotes(res.notes)
+                if (res.notes.isNotEmpty()) {
+                    if (!hasCompletedFirstSetupCached) {
+                        prefsRepo.markFirstSetupCompleted()
+                        hasCompletedFirstSetupCached = true
+                    }
+                    hasActiveEntriesCached = true
+                }
                 val label = if (res.version == 1) "旧版格式" else "V2安全格式"
-                _uiState.update { it.copy(cryptoDialog = CryptoDialogState()) }
+                _uiState.update {
+                    it.copy(
+                        cryptoDialog = CryptoDialogState(),
+                        showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                            isDefaultPin = it.isDefaultPin,
+                            hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                            hasActiveEntries = hasActiveEntriesCached
+                        )
+                    )
+                }
                 showAlert("成功恢复 ${res.notes.size} 条账号 🔓 ($label)", isBottom = true)
             } catch (e: Exception) {
                 _uiState.update { it.copy(cryptoDialog = it.cryptoDialog.copy(isProcessing = false)) }
@@ -553,8 +806,8 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
 
     fun parseSmartConvert(rawText: String) {
         val existingColor = _uiState.value.notes.firstOrNull { it.category == "未分类" }?.color
-        val parsed = SmartParagraphParser.parse(rawText, existingColor)
-        if (parsed.isEmpty()) {
+        val result = SmartParagraphParser.parse(rawText, existingColor)
+        if (result.notes.isEmpty()) {
             showAlert("未识别到有效格式", isBottom = false)
             return
         }
@@ -562,7 +815,8 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 cryptoDialog = it.cryptoDialog.copy(
                     mode = CryptoDialogMode.SMART_CONVERT_CONFIRM,
-                    parsedSmartNotes = parsed
+                    parsedSmartNotes = result.notes,
+                    smartMergedDuplicateCount = result.mergedDuplicateCount
                 )
             )
         }
@@ -572,12 +826,30 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
         val parsed = _uiState.value.cryptoDialog.parsedSmartNotes
         viewModelScope.launch {
             vaultRepo.mergeImportedNotes(parsed)
-            _uiState.update { it.copy(cryptoDialog = CryptoDialogState()) }
+            if (parsed.isNotEmpty()) {
+                if (!hasCompletedFirstSetupCached) {
+                    prefsRepo.markFirstSetupCompleted()
+                    hasCompletedFirstSetupCached = true
+                }
+                hasActiveEntriesCached = true
+            }
+            _uiState.update {
+                it.copy(
+                    cryptoDialog = CryptoDialogState(),
+                    showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                        isDefaultPin = it.isDefaultPin,
+                        hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                        hasActiveEntries = hasActiveEntriesCached
+                    )
+                )
+            }
             showAlert("成功导入 ${parsed.size} 条记录！", isBottom = false)
         }
     }
 
     fun setShowAboutDialog(show: Boolean) = _uiState.update { it.copy(showAboutDialog = show) }
+
+    fun setShowAutofillGuideDialog(show: Boolean) = _uiState.update { it.copy(showAutofillGuideDialog = show) }
 
     fun setShowColorReassignConfirm(show: Boolean) = _uiState.update { it.copy(showColorReassignConfirm = show) }
 
@@ -589,14 +861,19 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
         showAlert("生物识别已关闭", isBottom = true)
     }
 
-    fun copySensitive(context: Context, text: String, alertMessage: String) {
-        SecureClipboardManager.copySensitive(context, text)
+    fun copySensitive(
+        context: Context,
+        text: String,
+        alertMessage: String,
+        markSensitive: Boolean = true
+    ) {
+        SecureClipboardManager.copySensitive(context, text, markSensitive = markSensitive)
         showAlert(alertMessage, isBottom = false)
     }
 
     fun showAlert(message: String, isBottom: Boolean = false, durationMs: Long = 2000L) {
         val severity = when {
-            listOf("失败", "错误", "占用", "绑定", "拒绝", "不能", "最多", "为空").any { message.contains(it) } -> AlertSeverity.ERROR
+            listOf("失败", "错误", "占用", "绑定", "拒绝", "不能", "最多", "为空", "未成功", "未检测到").any { message.contains(it) } -> AlertSeverity.ERROR
             listOf("已", "成功", "恢复").any { message.contains(it) } -> AlertSeverity.SUCCESS
             else -> AlertSeverity.INFO
         }

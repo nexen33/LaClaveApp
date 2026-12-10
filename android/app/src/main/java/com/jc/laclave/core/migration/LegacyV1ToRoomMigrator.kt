@@ -127,6 +127,19 @@ object LegacyV1ToRoomMigrator {
 
                 // 第三阶段：100% 校验通过后标定完成并擦除旧明文/CapacitorStorage 键
                 prefsRepo.markNativeMigrationDone()
+                when (source) {
+                    is LegacyVaultSource.V2Encrypted -> {
+                        if (source.pinAuth == null) prefsRepo.saveIsDefaultPinFlag(true)
+                        prefsRepo.markFirstSetupCompleted()
+                    }
+                    is LegacyVaultSource.V1Plaintext -> {
+                        prefsRepo.saveIsDefaultPinFlag(source.legacyPin == "1234")
+                        prefsRepo.markFirstSetupCompleted()
+                    }
+                    LegacyVaultSource.None -> {
+                        prefsRepo.saveIsDefaultPinFlag(true)
+                    }
+                }
                 if (source !is LegacyVaultSource.None) {
                     LegacyCapacitorStorageReader.clearMigratedLegacyKeys(context)
                     MigrationOutcome.Migrated(sourceNotes.size, originLabel)

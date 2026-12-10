@@ -10,14 +10,16 @@
 ![Room](https://img.shields.io/badge/Database-Room%20SQLite-4CAF50)
 ![License](https://img.shields.io/badge/License-CC%20BY--NC%204.0-red)
 ![Network](https://img.shields.io/badge/Network-0%20Internet%20Permission-success)
-![Version](https://img.shields.io/badge/Version-v1.2.0-blue)
+![Version](https://img.shields.io/badge/Version-v1.2.5-blue)
 
 > *"Salted. Hashed. Locked."*
 
 <p align="center">
-  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.2.0/La.Clave_v1.2.0_release.apk">
-    <img src="https://img.shields.io/badge/Download_LaClave_Latest_APK-blue?style=forthebadge" height="60">
-  </a>
+  <img src="https://github.com/user-attachments/assets/b2c86cb1-e05e-4b7b-aee2-709415b668c2" width="76" height="76" alt="La Clave Logo" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.2.5/La.Clave_v1.2.5_release.apk"><img src="https://img.shields.io/badge/Download-La_Clave_Latest_APK-69969C?style=for-the-badge&logo=android&logoColor=white" height="26" alt="Download APK" /></a>
 </p>
 
 ---
@@ -30,7 +32,7 @@ For those used to keeping accounts and passwords in note-taking apps, seeing eve
 
 **No cloud sync. No background telemetry. Your data stays strictly visible to you alone.**
 
-Starting from v1.2.0, the entire app has left WebView behind and been rewritten from the ground up as a pure-native application using **Kotlin + Jetpack Compose**. Not only does this lower memory usage and improve startup speed and touch responsiveness, it also opens up cleaner extensibility for future system-level upgrades.
+Starting from v1.2.0, the entire app has left WebView behind and been rewritten from the ground up as a pure-native application using **Kotlin + Jetpack Compose**. In the latest **v1.2.5**, it further introduces system-level native Autofill along with dark mode refinements, global motion tuning, strong-biometric tightening, and multiple security hardening improvements—balancing everyday convenience with a strict zero-leakage offline baseline.
 
 ---
 
@@ -46,23 +48,29 @@ Starting from v1.2.0, the entire app has left WebView behind and been rewritten 
 * **Intelligent Lifecycle Shielding**: Auto-locks after 40 seconds of inactivity in standard views (thoughtfully extended to 60 seconds when creating a new password). After locking, the app cleanly exits after 10 seconds of further inactivity. Leaving the app to the background for more than 8 seconds instantly re-locks the vault, guarding against unauthorized glances when lending your phone.
 * **Optional Scrambled PIN Keypad**: When unlocking the app, keypad digit positions can be completely randomized to prevent bystanders from tracing your finger movements. Enabled by default.
 * **Screenshot & Screen Recording Protection (`FLAG_SECURE`)**: Whenever any password toggle eye is active on screen, the system automatically forbids screenshots, screen recordings, and task switcher previews. Enabled by default.
-* **Sensitive Clipboard Auto-Purge**: Copying credentials sets the Android 13+ system-level sensitive content flag (preventing rogue third-party IMEs from scraping) and triggers an underlying 60-second hardware delay timer for automatic memory wipe.
+* **Sensitive Clipboard Auto-Purge**: Copying passwords and extra notes sets the Android 13+ system-level sensitive content flag (preventing rogue third-party IMEs from scraping), while copying accounts/usernames keeps plain-text previews for quick verification; both trigger an underlying 60-second hardware delay timer for automatic physical memory wipe.
 * **Granular Password Copy Permissions**: Supports quick one-tap plain-text copying within search results and vault cards, with an optional toggle in Settings to disable this feature at will.
 
-### 🚀 3. Effortless Search, Entry & Import
+### ⚡ 3. System-Native Autofill & Smart Association
+* **Seamless One-Tap Fill & Inline Suggestions**: Integrates Android's native `AutofillService`, supporting Android 11+ keyboard inline suggestions (depending on IME support) as well as dropdown autofill popups; credentials are filled automatically after biometric or PIN verification.
+* **Granular App & Domain Binding**: Supports binding multiple installed apps or web domains to each credential inside the edit drawer; when unbound, smart title matching recommends relevant entries upon login, with optional auto-remembering after manual selection.
+* **Auto-Save Prompts & Masked Password Protection**: Automatically triggers Android's native save/update prompt during login or registration in apps and browsers (supporting two-step delayed save and a non-Chrome browser compatibility toggle); when certain web pages mask newly entered passwords into dots prematurely, the confirmation overlay opens a manual entry fallback to avoid saving fake mask characters.
+* **Low-Intrusion Privacy Boundaries**: Never reads encrypted vault entries or exposes bound sites to third-party apps while locked; supports enabling "Only show autofill on bound items" and disabling "Prompt to save/update on login" for a quiet workflow, alongside a plain-language usage guide built right into Settings.
+
+### 🚀 4. Effortless Search, Entry & Import
 * **6-Tier Smart Tokenized Search**: Supports prefix matching, letter-priority ranking, multi-word unordered matching, and even glued-word splitting, while automatically adapting the displayed result count to your screen height.
 * **Smart Clipboard Extraction**: Migrating from old notes or text snippets? Simply copy paragraph-structured text (formatted as Title / Account / Password / Extra notes), tap "Smart Convert from Clipboard", and the built-in regex engine will parse the fields for one-tap batch import.
 * **Smart Local Backup Discovery**: Tapping "Restore Vault" automatically scans your dedicated backup directory for the latest `.laclave` or legacy `.txt` backup file, while still offering the standard system file picker to choose from any custom location.
 
-### 🎨 4. Not Just Secure, but Effortlessly Elegant
-* **Fluid Physical Motion & Tactile Feel**: Physics-driven spring drawers, seamless dark/light mode following system preferences, modern frosted glass card aesthetics, and edge-to-edge immersive status bars.
+### 🎨 5. Not Just Secure, but Effortlessly Elegant
+* **Fluid Physical Motion & Multi-Tier Dark Mode**: Physics-driven spring drawers, dual-drawer magnetic coordination, in-place modal micro-zoom with Gaussian blur transitions, and a multi-tier cool slate dark mode with soft 16-color palette adaptation—saying goodbye to harsh pure-black inversion.
 * **Vibrant Category Tagging**: Automatically assigns vibrant color accents to every category and vault card, ditching the dull, spreadsheet-like feel of legacy password managers.
 * **Gesture-Driven Drawers**: Password creation and editing drawers glide upward to open and respond with natural elastic rebound when swiped down.
 * **Independent Font Size Scaling**: Offers a 3-tier dynamic typography toggle ("Shrink / Standard / Enlarge") in Settings paired with 392dp adaptive viewport scaling to accommodate different visual preferences and screen sizes.
-* **Seamless Biometrics**: Supports native fingerprint / facial recognition for lightning-fast, secure app unlock with automatic hardware capability detection.
-* **Quick Jump to Releases**: Double-tapping the Logo inside the "About" dialog launches your default browser or GitHub app straight to the project's GitHub Releases page to check for updates (pure external intent jump; the app itself remains zero-network).
+* **Strong Biometric Hardware Adaptation**: Supports fast system fingerprint / facial unlock while tightening to hardware-level strong biometrics (real fingerprint / 3D structured-light face) and actively blocking weak 2D face unlock—combining speed with uncompromising security.
+* **Quick Jump to Releases**: Single-tap the footer in Settings to open the "About" dialog, then double-tap the Logo to launch your default browser or GitHub app straight to the project's GitHub Releases page to check for updates (pure external intent jump; the app itself remains zero-network).
 
-⚠️⚠️⚠️ **App default PIN Code:1234** ⚠️⚠️⚠️
+⚠️⚠️⚠️ **App default PIN Code:1234 (Please change it as soon as possible)** ⚠️⚠️⚠️
 
 ---
 
@@ -94,10 +102,23 @@ The following is a transparent overview of all permissions declared in La Clave'
 
 ---
 
+## System Compatibility & Requirements
+
+* **Minimum Requirements (Offline Vault Core)**:  
+  **Android 8.0 (API 26)+** *(APK `minSdk` is 24 / Android 7.0, though Autofill requires Android 8.0+ and 8.0+ is strongly recommended)*.
+* **Standard Requirements (Full Autofill + Keyboard Inline Suggestions)**:  
+  **Android 11 (API 30)+** with an inline-capable IME (e.g., Gboard, WeChat Keyboard).
+* **Optimal Experience (Full Blur VFX + Clipboard Privacy + Native Browser Autofill)**:  
+  **Android 12+ (Android 13 / API 33+ recommended)**.
+* **Compatibility Note**:  
+  Older heavily customized OEM ROMs (e.g., Android 8.x-based SmartisanOS) may have partially stripped AOSP Autofill implementations; browser autofill availability also depends on the target browser's own support for third-party password managers.
+
+---
+
 ## How to Download, Install & Update
 
 ### 📥 First-Time Installation
-1. Navigate to the **[Releases](https://github.com/nexen33/LaClaveApp/releases)** page on the right side of this repository and download the latest `La.Clave_v1.2.0_release.apk` package.
+1. Navigate to the **[Releases](https://github.com/nexen33/LaClaveApp/releases)** page on the right side of this repository and download the latest `La.Clave_v1.2.5_release.apk` package.
 2. Open and install on your Android device. Since this app is independently signed and published without third-party app stores, your system might display an "Unknown app" warning—simply tap "More details" and select "Install anyway".
 
 ### 🔄 Seamless Upgrades
@@ -123,6 +144,22 @@ The following is a transparent overview of all permissions declared in La Clave'
 ### Q3: Why no WebDAV, OneDrive, or automatic cloud sync?
 > "Strictly offline" is the core founding principle of La Clave. Any automated network-connected sync channel not only violates our physical zero-internet safety commitment, but also exposes your credentials to untrusted cloud infrastructure and remote vulnerabilities. When cross-device transfers are needed, manually moving an encrypted backup file through trusted local networks or physical media remains the safest and most transparent approach.
 
+### Q4: Does enabling system Autofill compromise "strictly offline" privacy or security?
+> **Not at all.**  
+> La Clave still holds zero network permissions—every autofill parsing, matching, and filling step happens completely offline on your device. While the app is locked, the service never decrypts your vault and never leaks which sites you have saved to external apps or web pages. Credentials are only filled into the current input fields after you explicitly unlock via biometrics or your PIN.
+
+### Q5: Which apps and browsers support Autofill? Why do some browsers fail to fill or prompt to save?
+> **Most native apps and mainstream browsers are supported, subject to OS and browser limitations:**
+> 1. **OS & IME**: Full autofill is recommended on Android 8.0+; seeing inline suggestion chips above your keyboard requires Android 11+ and an inline-capable IME (such as Gboard or WeChat Keyboard).
+> 2. **Chrome**: Modern Chrome versions (ideally on Android 14+) require switching Chrome's Autofill settings to "Autofill using another service".
+> 3. **Other Third-Party Browsers**: Some compatibility-mode browsers (such as Edge, Opera, Brave, Firefox, Quark, etc.) may not proactively fire standard system save prompts on web logins. You can enable "Non-Chrome Browser Save Compatibility" in La Clave's Autofill settings—note that when enabled, logging in with an existing masked account may trigger a save prompt, which La Clave's built-in pre-check safely detects and allows you to ignore.
+> 4. **Custom ROM Limitations**: A few heavily stripped legacy OEM ROMs (such as certain Android 8.x custom systems) do not fully implement AOSP's `AutofillService`, preventing autofill from triggering properly.
+
+### Q6: How do app/domain bindings, smart recommendations, and "multiple accounts per site" work together?
+> * **Explicit Binding & Smart Recommendations**: You can bind specific apps or web domains while editing a credential. When encountering an unbound page from outside the app, unlocking presents smart recommendations ranked by site name and entry title; with "Auto-Remember Manual Selection" enabled, picking an entry once remembers the binding for one-tap filling next time.
+> * **Multiple Accounts**: If you use multiple accounts on the same app or website (e.g., multiple email addresses), turn off "Auto-Remember Manual Selection" in Settings so the recommendation list remains open for you to pick freely each time instead of locking onto a single entry.
+> * **Low-Intrusion Quiet Mode**: If you prefer not to see autofill prompts on unconfigured pages, enable "Only Show Autofill on Bound Items" to keep unbound apps/sites silent. You can also turn off "Prompt to Save/Update on Login" if you prefer managing all entries and bindings manually inside La Clave.
+
 ---
 
 ## License
@@ -138,12 +175,12 @@ This project is released under the **Creative Commons Attribution-NonCommercial 
 1. **Research & Non-Commercial Use**: This project is an open-source technical initiative aimed at enhancing personal password security and offline convenience. Commercial use is strictly prohibited.
 2. **Zero-Knowledge Architecture & Sole Responsibility**: This software is a 100% strictly offline local password manager with no cloud servers, no external network connections, and no backdoors or master keys. Users bear sole responsibility for safeguarding their master PIN, device physical security, and encrypted backup files.
 3. **"AS-IS" & Disclaimer of Warranties**: The software is provided "AS IS", without warranty of any kind, express or implied. The authors and copyright holders shall not be liable for any credential loss, unrecoverable data, or direct/indirect damages resulting from forgotten PINs, lost backup files, hardware failure, user error, or operating system crashes.
-4. **Independent Implementation**: This project is an independent open-source implementation and is not affiliated with, endorsed by, or partnered with any commercial password manager or operating system vendor.
+4. **Independent Implementation**: This project is an independent open-source implementation and is not affiliated with, endorsed by, funded by, or partnered with any commercial password manager, operating system vendor, or any third-party IME or browser developers mentioned in this documentation; such names are referenced solely to describe compatibility and system boundaries objectively.
 
 ---
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/40dada2c-b037-4bc3-a7b0-f21b8821add1" width="800" />
+  <img src="https://github.com/user-attachments/assets/94323948-0e38-4630-93de-012a26f53b31" width="800" />
 </p>
 
 <p align="center">

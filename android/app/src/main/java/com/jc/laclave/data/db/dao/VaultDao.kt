@@ -16,6 +16,9 @@ interface VaultDao {
     @Query("SELECT * FROM vault_entries WHERE isDeleted = 0 ORDER BY id ASC")
     suspend fun getActiveEntries(): List<VaultEntryEntity>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM vault_entries WHERE isDeleted = 0)")
+    suspend fun hasActiveEntries(): Boolean
+
     @Upsert
     suspend fun upsertCategories(categories: List<CategoryEntity>)
 

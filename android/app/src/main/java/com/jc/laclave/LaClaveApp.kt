@@ -1,9 +1,35 @@
 package com.jc.laclave
 
 import android.app.Application
+import android.content.Context
+import com.jc.laclave.data.db.LaClaveDatabase
+import com.jc.laclave.data.prefs.AppPreferencesRepo
+import com.jc.laclave.data.vault.VaultRepository
+import kotlinx.coroutines.sync.Mutex
 
 /**
- * 离线安全密码管理器 Application 入口
+ * 离线安全密码管理器 Application 入口（进程级单例宿主，避免多实例 DataStore/Room 冲突）
  */
-class LaClaveApp : Application()
+class LaClaveApp : Application() {
+
+    val database: LaClaveDatabase by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        LaClaveDatabase.getInstance(this)
+    }
+
+    val prefsRepo: AppPreferencesRepo by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AppPreferencesRepo(this)
+    }
+
+    val vaultRepo: VaultRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        VaultRepository(database.vaultDao(), database.vaultEntryUriDao())
+    }
+
+    val pinVerifyMutex: Mutex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        Mutex()
+    }
+
+    companion object {
+        fun from(context: Context): LaClaveApp = context.applicationContext as LaClaveApp
+    }
+}
 

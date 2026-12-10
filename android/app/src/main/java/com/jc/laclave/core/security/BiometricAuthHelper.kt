@@ -9,25 +9,52 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import java.util.concurrent.atomic.AtomicBoolean
 
+enum class BiometricHardwareType {
+    FINGERPRINT,
+    FACE,
+    NONE
+}
+
 /**
- * 原生生物识别认证封装：带并发重入锁防止连点崩溃
+ * 原生生物识别认证封装：带并发重入锁防止连点崩溃，收紧为 Class 3 强生物识别（屏蔽 2D 弱面容）
  */
 object BiometricAuthHelper {
 
-    private const val ALLOWED_AUTHENTICATORS =
-        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+    private const val ALLOWED_AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_STRONG
 
     private val isPromptActive = AtomicBoolean(false)
 
+    fun resolveHardwareType(context: Context): BiometricHardwareType {
+        val pm = context.packageManager
+        val hasFingerprint = pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+        val hasFace = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            pm.hasSystemFeature(PackageManager.FEATURE_FACE)
+        return when {
+            hasFingerprint -> BiometricHardwareType.FINGERPRINT
+            hasFace -> BiometricHardwareType.FACE
+            else -> BiometricHardwareType.NONE
+        }
+    }
+
     fun canAuthenticate(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P &&
+            !context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+        ) {
+            return false
+        }
         val manager = BiometricManager.from(context)
         return manager.canAuthenticate(ALLOWED_AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    fun resetPromptState() {
+        isPromptActive.set(false)
     }
 
     fun authenticate(
         activity: FragmentActivity,
         onSuccess: () -> Unit,
-        onFallbackToPin: () -> Unit
+        onFallbackToPin: () -> Unit,
+        subtitleOverride: String? = null
     ) {
         if (!canAuthenticate(activity)) {
             onFallbackToPin()
@@ -52,7 +79,7 @@ object BiometricAuthHelper {
             }
         }
 
-        val subtitle = resolveBiometricSubtitle(activity)
+        val subtitle = subtitleOverride ?: resolveBiometricSubtitle(activity)
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("安全验证")
             .setSubtitle(subtitle)
@@ -69,14 +96,10 @@ object BiometricAuthHelper {
     }
 
     private fun resolveBiometricSubtitle(context: Context): String {
-        val pm = context.packageManager
-        val hasFingerprint = pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
-        val hasFace = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            pm.hasSystemFeature(PackageManager.FEATURE_FACE)
-        return when {
-            hasFingerprint -> "验证指纹以进入 La Clave"
-            hasFace -> "验证面容以进入 La Clave"
-            else -> "请进行生物识别以进入 La Clave"
+        return when (resolveHardwareType(context)) {
+            BiometricHardwareType.FINGERPRINT -> "验证指纹以进入 La Clave"
+            BiometricHardwareType.FACE -> "验证面容以进入 La Clave"
+            BiometricHardwareType.NONE -> "请进行生物识别以进入 La Clave"
         }
     }
 }

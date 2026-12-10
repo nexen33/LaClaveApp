@@ -1,5 +1,7 @@
 package com.jc.laclave.core.crypto
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -28,7 +30,10 @@ data class PassNoteDto(
     val account: String,
     val password: String? = null,
     val extra: String? = null,
-    val updatedAt: Long? = null
+    val updatedAt: Long? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val uris: List<String> = emptyList()
 )
 
 @Serializable
@@ -74,7 +79,13 @@ data class PinAuthRecordDto(
 @Serializable
 data class LockoutStateDto(
     val failedAttempts: Int = 0,
-    val lockedUntil: Long = 0L
+    val lockedUntil: Long = 0L,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val lockedElapsedDeadlineMs: Long = 0L,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val bootCount: Int = 0
 )
 
 @Serializable

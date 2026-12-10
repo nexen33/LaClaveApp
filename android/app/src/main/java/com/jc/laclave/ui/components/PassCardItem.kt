@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -42,7 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.jc.laclave.core.crypto.PassNoteDto
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
+import com.jc.laclave.ui.theme.onAccentColor
 import com.jc.laclave.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
 
@@ -75,7 +77,8 @@ fun PassCardItem(
     val haptic = LocalHapticFeedback.current
     val dimens = LocalLaClaveDimens.current
     val density = LocalDensity.current
-    val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val context = LocalContext.current
+    val screenWidthPx = context.resources.displayMetrics.widthPixels.toFloat() + with(density) { 24.dp.toPx() }
 
     val slideInX = remember(note.id) { Animatable(-screenWidthPx) }
     LaunchedEffect(note.id) {
@@ -94,10 +97,11 @@ fun PassCardItem(
         }
     }
 
-    val catColor = parseHexColor(note.color)
-    val borderColor = if (isDark) Color(0xFF444444) else Color(0xFFE5E5EA)
-    val slotBg = if (isDark) Color(0xFF1C1C1E) else Color.White
-    val btnBg = if (isDark) Color(0xFF444444) else Color(0xFFE5E5EA)
+    val catColor = parseHexColor(note.color, isDark = isDark)
+    val borderColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+    val slotBg = if (isDark) Color.Transparent else Color.White
+    val btnBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFE5E5EA)
+    val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
 
     Surface(
         modifier = modifier
@@ -116,7 +120,7 @@ fun PassCardItem(
             )
             .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()),
         shape = RoundedCornerShape(24.dp),
-        color = if (isDark) Color(0xFA1C1C1E) else Color(0xFAFFFFFF),
+        color = if (isDark) MaterialTheme.colorScheme.surface.copy(alpha = 0.98f) else Color(0xFAFFFFFF),
         shadowElevation = if (isExpanded) 12.dp else 3.dp
     ) {
         Column(
@@ -142,17 +146,30 @@ fun PassCardItem(
                         .padding(end = 15.dp)
                 )
 
-                Surface(
-                    color = catColor,
-                    shape = RoundedCornerShape(12.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = note.category,
-                        fontSize = dimens.textXs,
-                        fontWeight = LaClaveBoldWeight,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    if (note.uris.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = "已配置自动填充",
+                            tint = catColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    Surface(
+                        color = catColor,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = note.category,
+                            fontSize = dimens.textXs,
+                            fontWeight = LaClaveBoldWeight,
+                            color = onAccentColor(isDark),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
@@ -172,7 +189,7 @@ fun PassCardItem(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 15.dp)) {
-                            Text("账号", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = Color(0xFF8E8E93))
+                            Text("账号", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = note.account,
@@ -202,7 +219,7 @@ fun PassCardItem(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 15.dp)) {
-                            Text("密码", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = Color(0xFF8E8E93))
+                            Text("密码", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
                             Spacer(modifier = Modifier.height(1.dp))
                             AnimatedContent(
                                 targetState = isPasswordVisible,
@@ -254,7 +271,7 @@ fun PassCardItem(
                                 text = "附加信息",
                                 fontSize = dimens.textXs,
                                 fontWeight = LaClaveBoldWeight,
-                                color = Color(0xFF8E8E93),
+                                color = mutedColor,
                                 modifier = Modifier.padding(start = 14.dp, bottom = 2.dp)
                             )
                             extraLines.forEach { line ->

@@ -1,9 +1,11 @@
 package com.jc.laclave.data.vault
 
+import com.jc.laclave.core.autofill.UriNormalizer
 import com.jc.laclave.core.crypto.AesGcmCipher
 import com.jc.laclave.core.crypto.PassNoteDto
 import com.jc.laclave.data.db.VaultCryptoMapper
 import com.jc.laclave.data.db.dao.VaultDao
+import com.jc.laclave.data.db.dao.VaultEntryUriDao
 import com.jc.laclave.data.db.entities.CategoryEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +18,10 @@ import kotlinx.coroutines.withContext
 /**
  * 加密密码库仓库：Mutex 串行化 Room 加密读写，锁屏即时清零内存 DEK 与明文缓存
  */
-class VaultRepository(private val vaultDao: VaultDao) {
+class VaultRepository(
+    private val vaultDao: VaultDao,
+    private val uriDao: VaultEntryUriDao
+) {
 
     private val mutex = Mutex()
     private var activeDek: ByteArray? = null
@@ -31,7 +36,16 @@ class VaultRepository(private val vaultDao: VaultDao) {
             activeDek = copy
 
             val entities = vaultDao.getActiveEntries()
-            val decrypted = entities.map { VaultCryptoMapper.toDto(it, copy) }
+            val urisByEntryId = uriDao.getAllUris().groupBy { it.entryId }
+            val decrypted = entities.map { entity ->
+                val noteUris = urisByEntryId[entity.id]
+                    .orEmpty()
+                    .mapNotNull { row ->
+                        runCatching { VaultCryptoMapper.decryptUriValue(row, copy) }.getOrNull()
+                    }
+                    .distinct()
+                VaultCryptoMapper.toDto(entity, copy).copy(uris = noteUris)
+            }
             _notes.value = decrypted
             decrypted
         }
@@ -43,6 +57,26 @@ class VaultRepository(private val vaultDao: VaultDao) {
         _notes.value = emptyList()
     }
 
+    /**
+     * 当 AutofillAuthActivity 写入自动记忆或自动保存条目后，仅在主库已解锁时刷新内存全量列表
+     */
+    suspend fun refreshAllFromDiskIfUnlocked() = mutex.withLock {
+        val dek = activeDek ?: return@withLock
+        withContext(Dispatchers.IO) {
+            val entities = vaultDao.getActiveEntries()
+            val urisByEntryId = uriDao.getAllUris().groupBy { it.entryId }
+            _notes.value = entities.map { entity ->
+                val noteUris = urisByEntryId[entity.id]
+                    .orEmpty()
+                    .mapNotNull { row ->
+                        runCatching { VaultCryptoMapper.decryptUriValue(row, dek) }.getOrNull()
+                    }
+                    .distinct()
+                VaultCryptoMapper.toDto(entity, dek).copy(uris = noteUris)
+            }
+        }
+    }
+
     suspend fun upsertNote(note: PassNoteDto) = mutex.withLock {
         withContext(Dispatchers.IO) {
             val dek = checkNotNull(activeDek) { "密码库处于锁定状态" }
@@ -50,12 +84,16 @@ class VaultRepository(private val vaultDao: VaultDao) {
             val catName = note.category.ifBlank { "未分类" }
             val existingCat = vaultDao.getAllCategories().find { it.name == catName }
             val catColor = note.color ?: existingCat?.colorHex ?: VibrantColors.PALETTE[0]
-            val normalizedNote = note.copy(category = catName, color = catColor, updatedAt = now)
+            val cleanUris = note.uris
+                .mapNotNull { UriNormalizer.normalizeAnyUri(it)?.first }
+                .distinct()
+            val normalizedNote = note.copy(category = catName, color = catColor, updatedAt = now, uris = cleanUris)
 
             vaultDao.saveCategoriesAndEntries(
                 categories = listOf(CategoryEntity(name = catName, colorHex = catColor, updatedAt = now)),
                 entries = listOf(VaultCryptoMapper.toEntity(normalizedNote, dek, now))
             )
+            syncUrisForNote(normalizedNote, dek, now)
 
             val updated = _notes.value.toMutableList()
             val idx = updated.indexOfFirst { it.id == normalizedNote.id }
@@ -76,15 +114,14 @@ class VaultRepository(private val vaultDao: VaultDao) {
     suspend fun mergeImportedNotes(imported: List<PassNoteDto>) = mutex.withLock {
         withContext(Dispatchers.IO) {
             val dek = checkNotNull(activeDek) { "密码库处于锁定状态" }
-            val merged = _notes.value.toMutableList()
-            for (item in imported) {
-                val idx = merged.indexOfFirst { it.id == item.id }
-                if (idx >= 0) merged[idx] = item else merged.add(item)
-            }
+            val merged = mergeNotesPreservingUris(_notes.value, imported)
             val now = System.currentTimeMillis()
             val categories = VaultCryptoMapper.extractCategories(merged, now)
             val entities = merged.map { VaultCryptoMapper.toEntity(it, dek, now) }
             vaultDao.saveCategoriesAndEntries(categories, entities)
+            for (note in merged) {
+                syncUrisForNote(note, dek, now)
+            }
             _notes.value = merged
         }
     }
@@ -118,6 +155,49 @@ class VaultRepository(private val vaultDao: VaultDao) {
             val entities = updatedNotes.map { VaultCryptoMapper.toEntity(it, dek, now) }
             vaultDao.saveCategoriesAndEntries(categories, entities)
             _notes.value = updatedNotes
+        }
+    }
+
+    private suspend fun syncUrisForNote(note: PassNoteDto, dekBytes: ByteArray, nowMs: Long) {
+        val uriEntities = note.uris.mapNotNull { raw ->
+            val (normalized, uriType) = UriNormalizer.normalizeAnyUri(raw) ?: return@mapNotNull null
+            VaultCryptoMapper.toUriEntity(
+                entryId = note.id,
+                normalizedUri = normalized,
+                uriType = uriType,
+                dekBytes = dekBytes,
+                isAutoLearned = false,
+                nowMs = nowMs
+            )
+        }
+        uriDao.replaceUrisForEntry(note.id, uriEntities)
+    }
+
+    companion object {
+        /**
+         * 合并外部/老版本备份时保留同 id 条目的本地既有 URI 绑定（绝不被老备份空列表清空）
+         */
+        fun mergeNotesPreservingUris(
+            existingNotes: List<PassNoteDto>,
+            importedNotes: List<PassNoteDto>
+        ): List<PassNoteDto> {
+            val merged = existingNotes.toMutableList()
+            for (item in importedNotes) {
+                val idx = merged.indexOfFirst { it.id == item.id }
+                if (idx >= 0) {
+                    val existing = merged[idx]
+                    val combinedUris = (existing.uris + item.uris)
+                        .mapNotNull { UriNormalizer.normalizeAnyUri(it)?.first }
+                        .distinct()
+                    merged[idx] = item.copy(uris = combinedUris)
+                } else {
+                    val cleanUris = item.uris
+                        .mapNotNull { UriNormalizer.normalizeAnyUri(it)?.first }
+                        .distinct()
+                    merged.add(item.copy(uris = cleanUris))
+                }
+            }
+            return merged
         }
     }
 }

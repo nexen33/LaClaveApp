@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.jc.laclave.ui.state.MainTab
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
+import com.jc.laclave.ui.theme.adaptAccentColor
 
 @Composable
 fun TopNavHeader(
@@ -51,7 +52,7 @@ fun TopNavHeader(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Logout,
                     contentDescription = "退出应用",
-                    tint = Color(0xFFFFB74D),
+                    tint = adaptAccentColor(Color(0xFFFFB74D), isDark),
                     modifier = Modifier
                         .size(dimens.iconLg)
                         .rotate(180f)
@@ -78,8 +79,8 @@ fun TopNavHeader(
                 cornerRadius = 14.dp,
                 innerPadding = 3.dp,
                 fontSize = dimens.textBase,
-                trackColor = if (isDark) Color(0xFF1C1C1E) else Color(0xFFE5E5EA),
-                thumbColor = if (isDark) Color(0xFF3A3A3C) else Color.White,
+                trackColor = if (isDark) MaterialTheme.colorScheme.surface else Color(0xFFE5E5EA),
+                thumbColor = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White,
                 borderColor = null
             )
 
@@ -93,7 +94,7 @@ fun TopNavHeader(
                     tint = if (activeTab == MainTab.SETTINGS) {
                         MaterialTheme.colorScheme.onBackground
                     } else {
-                        Color(0xFF8E8E93)
+                        if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
                     },
                     modifier = Modifier
                         .size(dimens.iconLg)

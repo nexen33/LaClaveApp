@@ -115,6 +115,36 @@ private val LargeDimensions = LaClaveDimensions(
 
 val LocalLaClaveDimens = compositionLocalOf { StandardDimensions }
 val LocalFontSizeMode = staticCompositionLocalOf { "standard" }
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
+
+val DarkAccentOnColor = Color(0xFF0E1014)
+
+val DARK_PALETTE_MAP: Map<String, String> = mapOf(
+    "#FF3B30" to "#FF6E66",
+    "#FF9500" to "#FFB047",
+    "#FFCC00" to "#F5CE42",
+    "#4CD964" to "#63D97C",
+    "#5AC8FA" to "#6FD0F7",
+    "#007AFF" to "#64AEFF",
+    "#5856D6" to "#9492F5",
+    "#FF2D55" to "#FF6B88",
+    "#AF52DE" to "#C884F0",
+    "#FF8A65" to "#FFA080",
+    "#4DD0E1" to "#66D6E4",
+    "#AED581" to "#B8DC8C",
+    "#F06292" to "#F285AA",
+    "#BA68C8" to "#CF8CE0",
+    "#4DB6AC" to "#66C7BD",
+    "#7986CB" to "#97A3E3"
+)
+
+private val DARK_SEMANTIC_ACCENT_MAP: Map<String, String> = mapOf(
+    "#34C759" to "#63D97C",
+    "#FFB74D" to "#FFC168",
+    "#9575CD" to "#B39DDB",
+    "#A10022" to "#FF6E66",
+    "#D32F2F" to "#FF6E66"
+)
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF007AFF),
@@ -137,23 +167,29 @@ private val LightColors = lightColorScheme(
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF5AC8FA),
-    onPrimary = Color(0xFF002538),
-    primaryContainer = Color(0xFF004C6E),
-    onPrimaryContainer = Color(0xFFD0F0FF),
-    secondary = Color(0xFFAF52DE),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFF471B63),
+    primary = Color(0xFF64AEFF),
+    onPrimary = DarkAccentOnColor,
+    primaryContainer = Color(0xFF1D3554),
+    onPrimaryContainer = Color(0xFFD6E9FF),
+    secondary = Color(0xFFC884F0),
+    onSecondary = DarkAccentOnColor,
+    secondaryContainer = Color(0xFF3E2452),
     onSecondaryContainer = Color(0xFFF4D9FF),
-    background = Color(0xFF000000),
-    onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF1C1C1E),
-    onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF2C2C2E),
-    onSurfaceVariant = Color(0xFF8E8E93),
-    outline = Color(0xFF333333),
-    error = Color(0xFFFF3B30),
-    onError = Color.Black
+    background = Color(0xFF111317),
+    onBackground = Color(0xFFECEFF4),
+    surface = Color(0xFF1B1D22),
+    onSurface = Color(0xFFECEFF4),
+    surfaceVariant = Color(0xFF22252C),
+    onSurfaceVariant = Color(0xFF9BA1AE),
+    surfaceContainerLowest = Color(0xFF15171C),
+    surfaceContainerLow = Color(0xFF1B1D22),
+    surfaceContainer = Color(0xFF22252C),
+    surfaceContainerHigh = Color(0xFF2B2F38),
+    surfaceContainerHighest = Color(0xFF343944),
+    outline = Color(0xFF383D49),
+    outlineVariant = Color(0xFF2D313B),
+    error = Color(0xFFFF6E66),
+    onError = DarkAccentOnColor
 )
 
 private val ExpressiveShapes = Shapes(
@@ -164,13 +200,132 @@ private val ExpressiveShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-fun parseHexColor(hex: String?, fallback: Color = Color(0xFFFF3B30)): Color {
-    if (hex.isNullOrBlank()) return fallback
-    return try {
-        Color(android.graphics.Color.parseColor(hex.trim()))
-    } catch (_: Exception) {
-        fallback
+fun onAccentColor(isDark: Boolean): Color = if (isDark) DarkAccentOnColor else Color.White
+
+fun darkHexFor(lightHex: String): String? {
+    val norm = lightHex.trim().uppercase()
+    return DARK_PALETTE_MAP[norm] ?: DARK_SEMANTIC_ACCENT_MAP[norm]
+}
+
+/**
+ * 纯 Kotlin HSL 兜底收敛：对未列入 16 色表的自定义色值收敛饱和度并提亮至 L1/L2 可读区间
+ */
+fun adaptRgbForDark(r: Int, g: Int, b: Int): Triple<Int, Int, Int> {
+    val rf = (r.coerceIn(0, 255)) / 255f
+    val gf = (g.coerceIn(0, 255)) / 255f
+    val bf = (b.coerceIn(0, 255)) / 255f
+    val max = maxOf(rf, gf, bf)
+    val min = minOf(rf, gf, bf)
+    val delta = max - min
+    var h = 0f
+    if (delta > 1e-5f) {
+        h = when (max) {
+            rf -> ((gf - bf) / delta) % 6f
+            gf -> (bf - rf) / delta + 2f
+            else -> (rf - gf) / delta + 4f
+        }
+        h /= 6f
+        if (h < 0f) h += 1f
     }
+    val lOrig = (max + min) / 2f
+    val sOrig = if (delta <= 1e-5f) 0f else delta / (1f - kotlin.math.abs(2f * lOrig - 1f)).coerceAtLeast(1e-5f)
+    val s = sOrig.coerceAtMost(0.72f)
+    val l = lOrig.coerceIn(0.64f, 0.76f)
+    if (s <= 1e-5f) {
+        val v = (l * 255f).toInt().coerceIn(0, 255)
+        return Triple(v, v, v)
+    }
+    val q = if (l < 0.5f) l * (1f + s) else l + s - l * s
+    val p = 2f * l - q
+    fun hueToRgb(tRaw: Float): Float {
+        var t = tRaw
+        if (t < 0f) t += 1f
+        if (t > 1f) t -= 1f
+        return when {
+            t < 1f / 6f -> p + (q - p) * 6f * t
+            t < 0.5f -> q
+            t < 2f / 3f -> p + (q - p) * (2f / 3f - t) * 6f
+            else -> p
+        }
+    }
+    var outR = (hueToRgb(h + 1f / 3f) * 255f).toInt().coerceIn(0, 255)
+    var outG = (hueToRgb(h) * 255f).toInt().coerceIn(0, 255)
+    var outB = (hueToRgb(h - 1f / 3f) * 255f).toInt().coerceIn(0, 255)
+
+    // 若深蓝等高饱和低亮度色相按 0.64~0.76 仍未满足对 L1 (#1B1D22) 4.5:1，逐步提亮 L
+    fun relLum(ri: Int, gi: Int, bi: Int): Double {
+        fun lin(v: Int): Double {
+            val c = v / 255.0
+            return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * lin(ri) + 0.7152 * lin(gi) + 0.0722 * lin(bi)
+    }
+    var curL = l
+    val surfLum = 0.01175 // #1B1D22 相对亮度
+    while ((relLum(outR, outG, outB) + 0.05) / (surfLum + 0.05) < 4.55 && curL < 0.92f) {
+        curL = (curL + 0.04f).coerceAtMost(0.92f)
+        val q2 = if (curL < 0.5f) curL * (1f + s) else curL + s - curL * s
+        val p2 = 2f * curL - q2
+        fun hue2(tRaw: Float): Float {
+            var t = tRaw
+            if (t < 0f) t += 1f
+            if (t > 1f) t -= 1f
+            return when {
+                t < 1f / 6f -> p2 + (q2 - p2) * 6f * t
+                t < 0.5f -> q2
+                t < 2f / 3f -> p2 + (q2 - p2) * (2f / 3f - t) * 6f
+                else -> p2
+            }
+        }
+        outR = (hue2(h + 1f / 3f) * 255f).toInt().coerceIn(0, 255)
+        outG = (hue2(h) * 255f).toInt().coerceIn(0, 255)
+        outB = (hue2(h - 1f / 3f) * 255f).toInt().coerceIn(0, 255)
+    }
+    return Triple(outR, outG, outB)
+}
+
+fun adaptAccentColor(color: Color, isDark: Boolean): Color {
+    if (!isDark) return color
+    val r = (color.red * 255f + 0.5f).toInt().coerceIn(0, 255)
+    val g = (color.green * 255f + 0.5f).toInt().coerceIn(0, 255)
+    val b = (color.blue * 255f + 0.5f).toInt().coerceIn(0, 255)
+    val key = "#%02X%02X%02X".format(r, g, b)
+    val mappedHex = darkHexFor(key)
+    if (mappedHex != null) {
+        val mr = mappedHex.substring(1, 3).toInt(16)
+        val mg = mappedHex.substring(3, 5).toInt(16)
+        val mb = mappedHex.substring(5, 7).toInt(16)
+        return Color(red = mr / 255f, green = mg / 255f, blue = mb / 255f, alpha = color.alpha)
+    }
+    val (ar, ag, ab) = adaptRgbForDark(r, g, b)
+    return Color(red = ar / 255f, green = ag / 255f, blue = ab / 255f, alpha = color.alpha)
+}
+
+fun parseHexColor(
+    hex: String?,
+    fallback: Color = Color(0xFFFF3B30),
+    isDark: Boolean = false
+): Color {
+    val rawColor = if (hex.isNullOrBlank()) {
+        fallback
+    } else {
+        if (isDark) {
+            val mappedHex = darkHexFor(hex)
+            if (mappedHex != null) {
+                return try {
+                    Color(android.graphics.Color.parseColor(mappedHex))
+                } catch (_: Exception) {
+                    adaptAccentColor(fallback, isDark = true)
+                }
+            }
+        }
+        try {
+            Color(android.graphics.Color.parseColor(hex.trim()))
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+    return if (isDark) adaptAccentColor(rawColor, isDark = true) else rawColor
 }
 
 /**
@@ -220,6 +375,7 @@ fun LaClaveTheme(
         LocalDensity provides Density(density = currentDensity.density * zoomRatio, fontScale = 1f),
         LocalFontSizeMode provides fontSizeMode,
         LocalLaClaveDimens provides dimens,
+        LocalIsDarkTheme provides isDark,
         LocalOverscrollFactory provides null
     ) {
         MaterialExpressiveTheme(

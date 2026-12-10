@@ -5,6 +5,8 @@ import com.jc.laclave.core.crypto.CryptoJson
 import com.jc.laclave.core.crypto.PassNoteDto
 import com.jc.laclave.core.crypto.PinAuthEngine
 import com.jc.laclave.data.backup.BackupCryptoService
+import com.jc.laclave.data.db.VaultCryptoMapper
+import com.jc.laclave.data.parser.SmartParagraphParser
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -125,6 +127,96 @@ class CryptoCompatContractTest {
             BackupCryptoService.importBackupSmart(plaintextJson, "any-pwd".toCharArray())
         }
         assertTrue(ex.message?.contains("UNENCRYPTED_BACKUP") == true)
+    }
+
+    @Test
+    fun smartParagraphParser_handlesClipboardSeparators_andPreservesMultilineExtra() {
+        val clipboardPayload = buildString {
+            append("GitHub\r\n账号: dev@example.com\r\n密码: S3cr3t!1\r\n备用码 A\r\n备用码 B")
+            append("\r\n\u3000\u200B\r\n")
+            append("Gmail\u2028Account：alice@gmail.com\u2029Password：Pass#2026\u0085\u00A0\u2029\u2028")
+            append("Proton\nme@pm.me\nPmPass!9")
+        }
+
+        val result = SmartParagraphParser.parse(
+            rawText = clipboardPayload,
+            existingUncategorizedColor = "#007AFF",
+            baseTimestampMs = 1000L
+        )
+        val notes = result.notes
+
+        assertEquals(0, result.mergedDuplicateCount)
+        assertEquals(3, notes.size)
+        assertEquals("GitHub", notes[0].title)
+        assertEquals("dev@example.com", notes[0].account)
+        assertEquals("S3cr3t!1", notes[0].password)
+        assertEquals("备用码 A\n备用码 B", notes[0].extra)
+
+        assertEquals("Gmail", notes[1].title)
+        assertEquals("alice@gmail.com", notes[1].account)
+        assertEquals("Pass#2026", notes[1].password)
+        assertEquals("", notes[1].extra)
+
+        assertEquals("Proton", notes[2].title)
+        assertEquals("me@pm.me", notes[2].account)
+        assertEquals("PmPass!9", notes[2].password)
+    }
+
+    @Test
+    fun smartParagraphParser_deduplicatesIdenticalNotesOnly() {
+        val input = """
+            GitHub
+            账号: dev@example.com
+            密码: S3cr3t!1
+            2FA
+
+            GitHub
+            dev@example.com
+            S3cr3t!1
+            2FA
+
+            GitHub
+            dev@example.com
+            S3cr3t!1
+            不同备注
+        """.trimIndent()
+
+        val result = SmartParagraphParser.parse(input, existingUncategorizedColor = "#007AFF", baseTimestampMs = 2000L)
+
+        assertEquals(1, result.mergedDuplicateCount)
+        assertEquals(2, result.notes.size)
+        assertEquals("2FA", result.notes[0].extra)
+        assertEquals("不同备注", result.notes[1].extra)
+    }
+
+    @Test
+    fun passNoteDto_omitsEmptyUrisInJson_andPreservesUrisInV2Roundtrip() {
+        val legacyLike = PassNoteDto(
+            id = 7001L,
+            title = "Bank",
+            category = "银行",
+            color = "#FF3B30",
+            account = "user",
+            password = "pwd",
+            extra = "memo"
+        )
+        val jsonNoUri = CryptoJson.compact.encodeToString(legacyLike)
+        assertFalse(jsonNoUri.contains("\"uris\""))
+
+        val withUris = listOf(
+            legacyLike.copy(uris = listOf("https://bank.com", "androidapp://com.bank.app"))
+        )
+        val exported = BackupCryptoService.exportModernBackup(withUris, "backup-pwd-2026".toCharArray())
+        val imported = BackupCryptoService.importBackupSmart(exported, "backup-pwd-2026".toCharArray())
+        assertEquals(withUris, imported.notes)
+
+        val reordered = listOf(
+            legacyLike.copy(uris = listOf("androidapp://com.bank.app", "https://bank.com", "https://bank.com"))
+        )
+        assertEquals(
+            VaultCryptoMapper.computeCanonicalNotesSha256(withUris),
+            VaultCryptoMapper.computeCanonicalNotesSha256(reordered)
+        )
     }
 }
 

@@ -2,6 +2,13 @@ package com.jc.laclave.ui.settings
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,8 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -52,6 +58,8 @@ import com.jc.laclave.ui.components.jellyClickable
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
 import com.jc.laclave.ui.theme.PacificoFontFamily
+import com.jc.laclave.ui.theme.adaptAccentColor
+import com.jc.laclave.ui.theme.onAccentColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -67,38 +75,27 @@ fun AboutDialog(
     onBeforeExternalJump: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    if (!isOpen) return
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showChangelog by remember(isOpen) { mutableStateOf(false) }
     var isJumpingRelease by remember(isOpen) { mutableStateOf(false) }
-    val invertFilter = remember(isDark) {
-        if (isDark) {
-            ColorFilter.colorMatrix(
-                ColorMatrix(
-                    floatArrayOf(
-                        -1f, 0f, 0f, 0f, 255f,
-                        0f, -1f, 0f, 0f, 255f,
-                        0f, 0f, -1f, 0f, 255f,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-            )
-        } else null
-    }
 
     LaClaveModalContainer(
         isDark = isDark,
+        visible = isOpen,
         onDismiss = onDismiss,
         widthFraction = 0.85f,
         maxWidth = 340.dp,
         cornerRadius = 24.dp,
-        slideDownEnter = true,
         contentPadding = 25.dp,
         verticalPadding = 30.dp
     ) {
         val dimens = LocalLaClaveDimens.current
+        val primaryText = if (isDark) MaterialTheme.colorScheme.onSurface else Color.Black
+        val mutedText = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
+        val outlineHairline = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+        val toggleColor = adaptAccentColor(Color(0xFF007AFF), isDark)
+
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -133,11 +130,14 @@ fun AboutDialog(
                     painter = painterResource(id = R.drawable.laclave_logo),
                     contentDescription = "La Clave Logo",
                     contentScale = ContentScale.Crop,
-                    colorFilter = invertFilter,
                     modifier = Modifier
                         .size(64.dp)
                         .shadow(4.dp, RoundedCornerShape(16.dp))
                         .clip(RoundedCornerShape(16.dp))
+                        .then(
+                            if (isDark) Modifier.border(1.dp, outlineHairline, RoundedCornerShape(16.dp))
+                            else Modifier
+                        )
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -146,17 +146,29 @@ fun AboutDialog(
                 fontFamily = PacificoFontFamily,
                 fontSize = dimens.text3xl,
                 fontWeight = FontWeight.Normal,
-                color = if (isDark) Color.White else Color.Black
+                color = primaryText
             )
             Spacer(Modifier.height(5.dp))
         }
 
         Spacer(Modifier.height(10.dp))
 
-        if (!showChangelog) {
+        AnimatedContent(
+            targetState = showChangelog,
+            transitionSpec = {
+                (fadeIn(tween(durationMillis = 220, delayMillis = 60)) togetherWith
+                    fadeOut(tween(durationMillis = 140))).using(
+                    SizeTransform(clip = true) { _, _ ->
+                        tween(durationMillis = 320, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))
+                    }
+                )
+            },
+            label = "about_changelog_switch"
+        ) { isChangelog ->
+        if (!isChangelog) {
             val labelHighlight = SpanStyle(
                 fontWeight = LaClaveBoldWeight,
-                color = if (isDark) Color(0xFFCCCCCC) else Color(0xFF666666)
+                color = if (isDark) primaryText.copy(alpha = 0.85f) else Color(0xFF666666)
             )
             Column(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 25.dp),
@@ -167,7 +179,7 @@ fun AboutDialog(
                     text = "Version: $appVersion",
                     fontSize = dimens.textSm,
                     fontWeight = LaClaveBoldWeight,
-                    color = Color(0xFF8E8E93)
+                    color = mutedText
                 )
                 Text(
                     text = buildAnnotatedString {
@@ -181,13 +193,13 @@ fun AboutDialog(
                     fontSize = dimens.textXs,
                     lineHeight = dimens.textXs * 1.6f,
                     textAlign = TextAlign.Center,
-                    color = Color(0xFF8E8E93)
+                    color = mutedText
                 )
                 Text(
                     text = "Salted. Hashed. Locked.",
                     fontSize = dimens.textSm,
                     fontStyle = FontStyle.Italic,
-                    color = Color(0xFF8E8E93),
+                    color = mutedText,
                     modifier = Modifier.padding(top = 10.dp)
                 )
             }
@@ -198,21 +210,32 @@ fun AboutDialog(
                     .heightIn(max = 260.dp)
                     .padding(bottom = 25.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (isDark) Color.Black else Color(0xFFF5F5F7))
-                    .border(1.dp, if (isDark) Color(0xFF333333) else Color(0xFFE5E5EA), RoundedCornerShape(16.dp))
+                    .background(if (isDark) MaterialTheme.colorScheme.surfaceContainerLowest else Color(0xFFF5F5F7))
+                    .border(1.dp, outlineHairline, RoundedCornerShape(16.dp))
                     .padding(15.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 val logVerSize = (dimens.textBase.value - 1f).sp
                 val logBodySize = (dimens.textSm.value - 1f).sp
                 val verStyle = SpanStyle(
-                    color = Color(0xFF007AFF),
+                    color = toggleColor,
                     fontWeight = LaClaveBoldWeight,
                     fontSize = logVerSize
                 )
                 Text(
                     text = buildAnnotatedString {
-                        withStyle(verStyle) { append("v1.2.0 (当前)\n") }
+                        withStyle(verStyle) { append("v1.2.5 (当前)\n") }
+                        append("- 新增：系统自动填充，多种方式配置与填充\n")
+                        append("- 新增：默认初始密码 1234 风险提醒\n")
+                        append("- 新增：设置页自动填充使用说明\n")
+                        append("- 优化：自动填充登录保存、推荐匹配等机制\n")
+                        append("- 优化：全局弹窗、双抽屉联动与瀑布流动效\n")
+                        append("- 优化：深色模式冷灰层级与主题色柔和适配\n")
+                        append("- 优化：生物识别安全策略，屏蔽弱人脸解锁\n")
+                        append("- 优化：用户名复制恢复明文预览\n")
+                        append("- 修复：长文本光标拖动、输入框跳变\n")
+                        append("- 修复：后台计时锁屏、模糊残留与并发竞态\n\n")
+                        withStyle(verStyle) { append("v1.2.0\n") }
                         append("- 重构：Kotlin + Compose 纯原生重写\n")
                         append("- 重构：Room 数据库与硬件信封加密\n")
                         append("- 新增：智能分词搜索与结果排序优化\n")
@@ -232,7 +255,7 @@ fun AboutDialog(
                         append("- 新增：新增密码截屏权限开关\n")
                         append("- 修复：后台并行生命周期致闪退\n")
                         append("- 修复：生物识别关闭失效\n")
-                        append("- 修改：访问安全卡片和对应弹窗\n\n")
+                        append("- 优化：访问安全卡片和对应弹窗\n\n")
                         withStyle(verStyle) { append("v1.1.0\n") }
                         append("- 新增：从剪贴板智能导入 (正则转换)\n")
                         append("- 新增：密码独立复制权限及快捷按钮\n")
@@ -247,9 +270,10 @@ fun AboutDialog(
                     },
                     fontSize = logBodySize,
                     lineHeight = logBodySize * 1.6f,
-                    color = if (isDark) Color.White else Color.Black
+                    color = primaryText
                 )
             }
+        }
         }
 
         Row(
@@ -260,8 +284,8 @@ fun AboutDialog(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (isDark) Color(0xFF333333) else Color(0xFFE5E5EA))
-                    .jellyClickable(onClick = onDismiss)
+                    .background(if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFE5E5EA))
+                    .jellyClickable(enabled = isOpen, onClick = onDismiss)
                     .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -269,26 +293,31 @@ fun AboutDialog(
                     text = "关闭",
                     fontSize = dimens.textSm,
                     fontWeight = LaClaveBoldWeight,
-                    color = if (isDark) Color.White else Color.Black
+                    color = primaryText
                 )
             }
-            val toggleColor = Color(0xFF007AFF)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .shadow(6.dp, RoundedCornerShape(14.dp), ambientColor = toggleColor, spotColor = toggleColor)
                     .clip(RoundedCornerShape(14.dp))
                     .background(toggleColor)
-                    .jellyClickable { showChangelog = !showChangelog }
+                    .jellyClickable(enabled = isOpen) { showChangelog = !showChangelog }
                     .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = if (showChangelog) "回到简介" else "更新日志",
-                    fontSize = dimens.textSm,
-                    fontWeight = LaClaveBoldWeight,
-                    color = Color.White
-                )
+                AnimatedContent(
+                    targetState = showChangelog,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                    label = "about_toggle_btn_label"
+                ) { isChangelog ->
+                    Text(
+                        text = if (isChangelog) "回到简介" else "更新日志",
+                        fontSize = dimens.textSm,
+                        fontWeight = LaClaveBoldWeight,
+                        color = onAccentColor(isDark)
+                    )
+                }
             }
         }
     }

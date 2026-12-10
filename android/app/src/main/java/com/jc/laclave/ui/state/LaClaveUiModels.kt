@@ -40,6 +40,7 @@ data class CryptoDialogState(
     val discoveredFileName: String = "",
     val discoveredFileUri: String = "",
     val parsedSmartNotes: List<PassNoteDto> = emptyList(),
+    val smartMergedDuplicateCount: Int = 0,
     val isProcessing: Boolean = false
 )
 
@@ -49,6 +50,18 @@ data class AlertBannerState(
     val message: String,
     val isBottom: Boolean,
     val severity: AlertSeverity
+)
+
+data class EditorDraft(
+    val editingNoteId: Long? = null,
+    val title: String = "",
+    val selectedCategory: String = "银行",
+    val isCustomCategory: Boolean = false,
+    val customCategoryName: String = "",
+    val selectedColorHex: String = "#007AFF",
+    val account: String = "",
+    val password: String = "",
+    val extra: String = ""
 )
 
 data class LaClaveUiState(
@@ -66,17 +79,24 @@ data class LaClaveUiState(
     val visiblePasswordIds: Set<Long> = emptySet(),
     val isEditorOpen: Boolean = false,
     val editingNoteId: Long? = null,
+    val editorUris: List<String> = emptyList(),
+    val editorDraft: EditorDraft? = null,
+    val showAutofillBindingDialog: Boolean = false,
+    val autofillBindingAccentHex: String? = null,
+    val autofillBindingDraftUris: List<String>? = null,
     val deleteConfirmNoteId: Long? = null,
     val quickMoveNoteId: Long? = null,
     val editingCategoryName: String? = null,
     val pinDialog: PinDialogState = PinDialogState(),
     val cryptoDialog: CryptoDialogState = CryptoDialogState(),
     val showAboutDialog: Boolean = false,
+    val showAutofillGuideDialog: Boolean = false,
     val showColorReassignConfirm: Boolean = false,
     val showBioDisableConfirm: Boolean = false,
     val isLockedOut: Boolean = false,
     val lockoutRemainingSeconds: Int = 0,
     val isDefaultPin: Boolean = false,
+    val showDefaultPinHint: Boolean = false,
     val alertBanner: AlertBannerState? = null
 )
 

@@ -43,19 +43,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jc.laclave.R
+import com.jc.laclave.core.security.BiometricAuthHelper
+import com.jc.laclave.core.security.BiometricHardwareType
 import com.jc.laclave.ui.components.jellyClickable
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
@@ -64,6 +69,37 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.sin
+
+internal val FaceIdIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "FaceIdMinimal",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        val stroke = SolidColor(Color.White)
+        path(
+            fill = null,
+            stroke = stroke,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // 四角定位框
+            moveTo(3.5f, 8.2f); verticalLineTo(5.8f); quadTo(3.5f, 3.5f, 5.8f, 3.5f); horizontalLineTo(8.2f)
+            moveTo(15.8f, 3.5f); horizontalLineTo(18.2f); quadTo(20.5f, 3.5f, 20.5f, 5.8f); verticalLineTo(8.2f)
+            moveTo(3.5f, 15.8f); verticalLineTo(18.2f); quadTo(3.5f, 20.5f, 5.8f, 20.5f); horizontalLineTo(8.2f)
+            moveTo(15.8f, 20.5f); horizontalLineTo(18.2f); quadTo(20.5f, 20.5f, 20.5f, 18.2f); verticalLineTo(15.8f)
+            // 双眼
+            moveTo(9f, 8.8f); verticalLineTo(10.6f)
+            moveTo(15f, 8.8f); verticalLineTo(10.6f)
+            // 鼻梁与温和微笑弧线
+            moveTo(12f, 8.8f); verticalLineTo(12.2f); quadTo(12f, 13.4f, 10.6f, 13.4f)
+            moveTo(8.8f, 15.6f); quadTo(12f, 18.2f, 15.2f, 15.6f)
+        }
+    }.build()
+}
 
 @Composable
 fun AuthSplashScreen(
@@ -74,6 +110,8 @@ fun AuthSplashScreen(
     onTriggerBiometric: () -> Unit,
     onOpenPinKeypad: () -> Unit
 ) {
+    val context = LocalContext.current
+    val hardwareType = remember(context) { BiometricAuthHelper.resolveHardwareType(context) }
     var showPrompt by remember(skipAnimation) { mutableStateOf(skipAnimation) }
     val bgAlpha = remember(skipAnimation) { Animatable(if (skipAnimation) 1f else 0f) }
     val sweepProgress = remember(skipAnimation) { Animatable(0f) }
@@ -96,26 +134,11 @@ fun AuthSplashScreen(
         }
     }
 
-    val invertMatrix = remember(isDark) {
-        if (isDark) {
-            ColorFilter.colorMatrix(
-                ColorMatrix(
-                    floatArrayOf(
-                        -1f, 0f, 0f, 0f, 255f,
-                        0f, -1f, 0f, 0f, 255f,
-                        0f, 0f, -1f, 0f, 255f,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-            )
-        } else null
-    }
-
     ExemptLargeOnlyFontScale {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(if (isDark) Color(0xFF111317) else Color.Black)
                 .clickable(
                     enabled = showPrompt && !disableTrigger,
                     interactionSource = remember { MutableInteractionSource() },
@@ -130,11 +153,17 @@ fun AuthSplashScreen(
                 painter = painterResource(id = R.drawable.laclave_bgr2),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                colorFilter = invertMatrix,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = bgAlpha.value }
             )
+            if (isDark) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF0E1014).copy(alpha = 0.48f))
+                )
+            }
 
             // 1:1 复刻原版左下→右上 45° 非阻塞斜向流光 (不随 showPrompt 硬截断)
             if (!skipAnimation && sweepProgress.value > 0f && sweepProgress.value < 1f) {
@@ -190,8 +219,13 @@ fun AuthSplashScreen(
                         style = TextStyle(shadow = textShadow)
                     )
                     Spacer(modifier = Modifier.height(30.dp))
+                    val promptLabel = when (hardwareType) {
+                        BiometricHardwareType.FINGERPRINT -> "请点击屏幕 验证指纹或密码"
+                        BiometricHardwareType.FACE -> "请点击屏幕 验证面容或密码"
+                        BiometricHardwareType.NONE -> "请点击屏幕 输入密码解锁"
+                    }
                     Text(
-                        text = "请点击屏幕 验证指纹或密码",
+                        text = promptLabel,
                         fontSize = 20.sp,
                         fontWeight = LaClaveBoldWeight,
                         letterSpacing = 1.sp,
@@ -203,20 +237,22 @@ fun AuthSplashScreen(
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ShadowedSplashIcon(
-                            imageVector = Icons.Rounded.Fingerprint,
-                            contentDescription = "生物识别验证",
-                            modifier = Modifier
-                                .size(46.dp)
-                                .jellyClickable(enabled = !disableTrigger) { onTriggerBiometric() }
-                        )
-                        Text(
-                            text = "/",
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.Light,
-                            color = Color.White.copy(alpha = 0.5f),
-                            style = TextStyle(shadow = textShadow)
-                        )
+                        if (hardwareType != BiometricHardwareType.NONE) {
+                            ShadowedSplashIcon(
+                                imageVector = if (hardwareType == BiometricHardwareType.FACE) FaceIdIcon else Icons.Rounded.Fingerprint,
+                                contentDescription = if (hardwareType == BiometricHardwareType.FACE) "面容识别验证" else "指纹识别验证",
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .jellyClickable(enabled = !disableTrigger) { onTriggerBiometric() }
+                            )
+                            Text(
+                                text = "/",
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.Light,
+                                color = Color.White.copy(alpha = 0.5f),
+                                style = TextStyle(shadow = textShadow)
+                            )
+                        }
                         ShadowedSplashIcon(
                             imageVector = Icons.Rounded.Dialpad,
                             contentDescription = "数字密码验证",

@@ -6,6 +6,7 @@ import com.jc.laclave.core.security.AutoLockCoordinator
 import com.jc.laclave.core.security.LockoutStateMachine
 import com.jc.laclave.data.db.VaultCryptoMapper
 import com.jc.laclave.data.parser.SmartParagraphParser
+import com.jc.laclave.data.prefs.AppPreferencesRepo
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -124,7 +125,7 @@ class SecurityStateMachineTest {
             rawText = raw,
             existingUncategorizedColor = "#5AC8FA",
             baseTimestampMs = 5000L
-        )
+        ).notes
 
         assertEquals(2, parsed.size)
         assertEquals(5000L, parsed[0].id)
@@ -209,6 +210,101 @@ class SecurityStateMachineTest {
         coordinator.onAppForeground()
         assertEquals(3, lockCount)
         assertEquals(false, lastIsAutoLock)
+
+        // 4. 切后台不切回前台，满 8s 时后台协程实时锁定；系统 Intent 期间豁免
+        coordinator.onAppBackground()
+        advanceTimeBy(7_999L)
+        runCurrent()
+        assertEquals(3, lockCount)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(4, lockCount)
+        assertEquals(false, lastIsAutoLock)
+
+        coordinator.isSystemIntentActive = true
+        coordinator.onAppBackground()
+        advanceTimeBy(15_000L)
+        runCurrent()
+        assertEquals(4, lockCount)
+        coordinator.isSystemIntentActive = false
+        coordinator.onLockedCleanup()
+    }
+
+    @Test
+    fun lockoutStateMachine_resistsClockRollbackViaMonotonicClock() {
+        var state = LockoutStateDto()
+        val wallT0 = 1_000_000L
+        val elapsedT0 = 50_000L
+        val boot = 3
+
+        repeat(4) {
+            state = LockoutStateMachine.recordFailedAttempt(state, wallT0, elapsedT0, boot).first
+        }
+        val (lockedState, lockedStatus) = LockoutStateMachine.recordFailedAttempt(state, wallT0, elapsedT0, boot)
+        assertTrue(lockedStatus.isLocked)
+        assertEquals(60, lockedStatus.remainingSeconds)
+
+        // 即使系统时间被恶意往前拨 1 小时，同一启动周期内单调时钟未到 60s 仍保持锁定
+        val tamperedStatus = LockoutStateMachine.checkIsLocked(
+            state = lockedState,
+            nowMs = wallT0 + 3_600_000L,
+            elapsedRealtimeMs = elapsedT0 + 20_000L,
+            bootCount = boot
+        )
+        assertTrue(tamperedStatus.isLocked)
+        assertEquals(40, tamperedStatus.remainingSeconds)
+
+        // 单调时钟真实走满 60s 后解除锁定
+        val expiredStatus = LockoutStateMachine.checkIsLocked(
+            state = lockedState,
+            nowMs = wallT0 + 60_000L,
+            elapsedRealtimeMs = elapsedT0 + 60_000L,
+            bootCount = boot
+        )
+        assertFalse(expiredStatus.isLocked)
+    }
+
+    @Test
+    fun defaultPinHint_matchesFirstInstallEmptyVaultAndUnchangedPinPolicy() {
+        // 1. 初次安装 + 无账号 + 默认 1234 -> 显示
+        assertTrue(
+            AppPreferencesRepo.shouldShowDefaultPinHint(
+                isDefaultPin = true,
+                hasCompletedFirstSetup = false,
+                hasActiveEntries = false
+            )
+        )
+        // 2. 非初次安装但清空了账号 + 默认 1234 -> 显示
+        assertTrue(
+            AppPreferencesRepo.shouldShowDefaultPinHint(
+                isDefaultPin = true,
+                hasCompletedFirstSetup = true,
+                hasActiveEntries = false
+            )
+        )
+        // 3. 已完成首次建库且有账号 + 默认 1234 -> 不显示（不打扰已建库老用户）
+        assertFalse(
+            AppPreferencesRepo.shouldShowDefaultPinHint(
+                isDefaultPin = true,
+                hasCompletedFirstSetup = true,
+                hasActiveEntries = true
+            )
+        )
+        // 4. 已修改密码（即使无账号或初次安装） -> 绝不显示
+        assertFalse(
+            AppPreferencesRepo.shouldShowDefaultPinHint(
+                isDefaultPin = false,
+                hasCompletedFirstSetup = false,
+                hasActiveEntries = false
+            )
+        )
+        assertFalse(
+            AppPreferencesRepo.shouldShowDefaultPinHint(
+                isDefaultPin = false,
+                hasCompletedFirstSetup = true,
+                hasActiveEntries = false
+            )
+        )
     }
 }
 

@@ -28,7 +28,12 @@ data class AppSettings(
     val fastCatEditEnabled: Boolean = true,
     val allowPasswordCopy: Boolean = false,
     val shuffleKeypadEnabled: Boolean = true,
-    val allowScreenshot: Boolean = false
+    val allowScreenshot: Boolean = false,
+    val autofillSavePromptEnabled: Boolean = true,
+    val autofillAutoLearnEnabled: Boolean = true,
+    val autofillInlineEnabled: Boolean = true,
+    val autofillOnlyBoundEnabled: Boolean = false,
+    val autofillCompatBrowserSaveEnabled: Boolean = false
 )
 
 /**
@@ -47,11 +52,18 @@ class AppPreferencesRepo(context: Context) {
         val ALLOW_PWD_COPY = booleanPreferencesKey("allow_pwd_copy")
         val SHUFFLE_KEYPAD = booleanPreferencesKey("shuffle_keypad")
         val ALLOW_SCREENSHOT = booleanPreferencesKey("allow_screenshot")
+        val AUTOFILL_SAVE_PROMPT = booleanPreferencesKey("autofill_save_prompt")
+        val AUTOFILL_AUTO_LEARN = booleanPreferencesKey("autofill_auto_learn")
+        val AUTOFILL_INLINE = booleanPreferencesKey("autofill_inline")
+        val AUTOFILL_ONLY_BOUND = booleanPreferencesKey("autofill_only_bound")
+        val AUTOFILL_COMPAT_BROWSER_SAVE = booleanPreferencesKey("autofill_compat_browser_save")
 
         val KEY_WRAP_JSON = stringPreferencesKey("key_wrap_json")
         val PIN_AUTH_JSON = stringPreferencesKey("pin_auth_json")
         val LOCKOUT_JSON = stringPreferencesKey("lockout_json")
         val NATIVE_MIGRATION_DONE = booleanPreferencesKey("native_migration_v2_done")
+        val IS_DEFAULT_PIN = booleanPreferencesKey("is_default_pin")
+        val HAS_COMPLETED_FIRST_SETUP = booleanPreferencesKey("has_completed_first_setup")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
@@ -63,15 +75,36 @@ class AppPreferencesRepo(context: Context) {
             fastCatEditEnabled = prefs[Keys.FAST_CAT_EDIT] ?: true,
             allowPasswordCopy = prefs[Keys.ALLOW_PWD_COPY] ?: false,
             shuffleKeypadEnabled = prefs[Keys.SHUFFLE_KEYPAD] ?: true,
-            allowScreenshot = prefs[Keys.ALLOW_SCREENSHOT] ?: false
+            allowScreenshot = prefs[Keys.ALLOW_SCREENSHOT] ?: false,
+            autofillSavePromptEnabled = prefs[Keys.AUTOFILL_SAVE_PROMPT] ?: true,
+            autofillAutoLearnEnabled = prefs[Keys.AUTOFILL_AUTO_LEARN] ?: true,
+            autofillInlineEnabled = prefs[Keys.AUTOFILL_INLINE] ?: true,
+            autofillOnlyBoundEnabled = prefs[Keys.AUTOFILL_ONLY_BOUND] ?: false,
+            autofillCompatBrowserSaveEnabled = prefs[Keys.AUTOFILL_COMPAT_BROWSER_SAVE] ?: false
         )
     }
+
+    suspend fun getSettingsSnapshot(): AppSettings = settingsFlow.first()
 
     suspend fun isNativeMigrationDone(): Boolean =
         dataStore.data.first()[Keys.NATIVE_MIGRATION_DONE] ?: false
 
     suspend fun markNativeMigrationDone() {
         dataStore.edit { it[Keys.NATIVE_MIGRATION_DONE] = true }
+    }
+
+    suspend fun getIsDefaultPinFlag(): Boolean? =
+        dataStore.data.first()[Keys.IS_DEFAULT_PIN]
+
+    suspend fun saveIsDefaultPinFlag(isDefault: Boolean) {
+        dataStore.edit { it[Keys.IS_DEFAULT_PIN] = isDefault }
+    }
+
+    suspend fun hasCompletedFirstSetup(): Boolean =
+        dataStore.data.first()[Keys.HAS_COMPLETED_FIRST_SETUP] ?: false
+
+    suspend fun markFirstSetupCompleted() {
+        dataStore.edit { it[Keys.HAS_COMPLETED_FIRST_SETUP] = true }
     }
 
     suspend fun getKeyWrap(): KeyWrapInfoDto? =
@@ -144,7 +177,12 @@ class AppPreferencesRepo(context: Context) {
                 fastCatEditEnabled = prefs[Keys.FAST_CAT_EDIT] ?: true,
                 allowPasswordCopy = prefs[Keys.ALLOW_PWD_COPY] ?: false,
                 shuffleKeypadEnabled = prefs[Keys.SHUFFLE_KEYPAD] ?: true,
-                allowScreenshot = prefs[Keys.ALLOW_SCREENSHOT] ?: false
+                allowScreenshot = prefs[Keys.ALLOW_SCREENSHOT] ?: false,
+                autofillSavePromptEnabled = prefs[Keys.AUTOFILL_SAVE_PROMPT] ?: true,
+                autofillAutoLearnEnabled = prefs[Keys.AUTOFILL_AUTO_LEARN] ?: true,
+                autofillInlineEnabled = prefs[Keys.AUTOFILL_INLINE] ?: true,
+                autofillOnlyBoundEnabled = prefs[Keys.AUTOFILL_ONLY_BOUND] ?: false,
+                autofillCompatBrowserSaveEnabled = prefs[Keys.AUTOFILL_COMPAT_BROWSER_SAVE] ?: false
             )
             val updated = transform(current)
             prefs[Keys.THEME_MODE] = updated.themeMode
@@ -155,7 +193,20 @@ class AppPreferencesRepo(context: Context) {
             prefs[Keys.ALLOW_PWD_COPY] = updated.allowPasswordCopy
             prefs[Keys.SHUFFLE_KEYPAD] = updated.shuffleKeypadEnabled
             prefs[Keys.ALLOW_SCREENSHOT] = updated.allowScreenshot
+            prefs[Keys.AUTOFILL_SAVE_PROMPT] = updated.autofillSavePromptEnabled
+            prefs[Keys.AUTOFILL_AUTO_LEARN] = updated.autofillAutoLearnEnabled
+            prefs[Keys.AUTOFILL_INLINE] = updated.autofillInlineEnabled
+            prefs[Keys.AUTOFILL_ONLY_BOUND] = updated.autofillOnlyBoundEnabled
+            prefs[Keys.AUTOFILL_COMPAT_BROWSER_SAVE] = updated.autofillCompatBrowserSaveEnabled
         }
+    }
+
+    companion object {
+        fun shouldShowDefaultPinHint(
+            isDefaultPin: Boolean,
+            hasCompletedFirstSetup: Boolean,
+            hasActiveEntries: Boolean
+        ): Boolean = isDefaultPin && (!hasCompletedFirstSetup || !hasActiveEntries)
     }
 }
 

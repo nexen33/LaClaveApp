@@ -1,5 +1,6 @@
 package com.jc.laclave
 
+import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -14,13 +15,13 @@ import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jc.laclave.core.crypto.CryptoJson
 import com.jc.laclave.core.security.BiometricAuthHelper
 import com.jc.laclave.core.security.SecureClipboardManager
 import com.jc.laclave.ui.LaClaveRootScreen
 import com.jc.laclave.ui.state.CryptoDialogMode
+import com.jc.laclave.ui.state.LaClaveUiState
 import com.jc.laclave.ui.state.LaClaveViewModel
 import com.jc.laclave.ui.state.PinModalMode
 import kotlinx.serialization.json.JsonArray
@@ -71,7 +72,7 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-    private val processLifecycleObserver = object : DefaultLifecycleObserver {
+    private val activityLifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) = viewModel.autoLock.onAppForeground()
         override fun onStop(owner: LifecycleOwner) = viewModel.autoLock.onAppBackground()
     }
@@ -83,28 +84,24 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
 
         viewModel.onRequestAppExit = { finishAndRemoveTask() }
-        ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycleObserver)
+        // 仅绑定 MainActivity 自身生命周期，避免 Autofill 透明认证窗触发前台误锁
+        lifecycle.addObserver(activityLifecycleObserver)
 
         val appVersion = runCatching {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.2.0"
-        }.getOrDefault("1.2.0")
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.2.5"
+        }.getOrDefault("1.2.5")
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-            LaunchedEffect(uiState.isAuthPassed, uiState.visiblePasswordIds, uiState.settings.allowScreenshot, uiState.settings.themeMode) {
-                val shouldBlockScreenshot = uiState.isAuthPassed &&
-                    !uiState.settings.allowScreenshot &&
-                    uiState.visiblePasswordIds.isNotEmpty()
-                if (shouldBlockScreenshot) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                }
-                val lightIcons = !uiState.isAuthPassed || uiState.settings.themeMode == "dark"
-                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-                insetsController.isAppearanceLightStatusBars = !lightIcons
-                insetsController.isAppearanceLightNavigationBars = !lightIcons
+            LaunchedEffect(
+                uiState.isAuthPassed,
+                uiState.visiblePasswordIds,
+                uiState.isEditorOpen,
+                uiState.settings.allowScreenshot,
+                uiState.settings.themeMode
+            ) {
+                applyScreenshotAndSystemBarPolicy(uiState)
             }
 
             LaClaveRootScreen(
@@ -136,13 +133,36 @@ class MainActivity : FragmentActivity() {
         viewModel.refreshLockoutOnResume()
     }
 
+    override fun onStop() {
+        applyScreenshotAndSystemBarPolicy(viewModel.uiState.value)
+        super.onStop()
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
         viewModel.onUserActivity()
         return super.dispatchTouchEvent(ev)
     }
 
+    private fun applyScreenshotAndSystemBarPolicy(state: LaClaveUiState) {
+        // 锁定态无条件屏蔽截屏与最近任务缩略图；明文密码展开或打开包含明文的编辑器时遵守截屏开关
+        val shouldBlockScreenshot = !state.isAuthPassed ||
+            (!state.settings.allowScreenshot && (state.visiblePasswordIds.isNotEmpty() || state.isEditorOpen))
+        if (shouldBlockScreenshot) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(!shouldBlockScreenshot)
+        }
+        val lightIcons = !state.isAuthPassed || state.settings.themeMode == "dark"
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = !lightIcons
+        insetsController.isAppearanceLightNavigationBars = !lightIcons
+    }
+
     override fun onDestroy() {
-        ProcessLifecycleOwner.get().lifecycle.removeObserver(processLifecycleObserver)
+        lifecycle.removeObserver(activityLifecycleObserver)
         viewModel.onRequestAppExit = null
         super.onDestroy()
     }
