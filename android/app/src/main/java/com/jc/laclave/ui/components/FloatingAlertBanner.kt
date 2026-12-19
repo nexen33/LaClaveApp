@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.jc.laclave.ui.state.AlertBannerState
@@ -59,8 +60,8 @@ fun FloatingAlertBanner(alert: AlertBannerState?) {
                 .fillMaxSize()
                 .zIndex(100f)
                 .then(
-                    if (activeAlert.isBottom) Modifier.navigationBarsPadding().padding(bottom = 140.dp)
-                    else Modifier.statusBarsPadding().padding(top = 70.dp)
+                    if (activeAlert.isBottom) Modifier.navigationBarsPadding().padding(bottom = 126.dp)
+                    else Modifier.statusBarsPadding().padding(top = 56.dp)
                 ),
             contentAlignment = if (activeAlert.isBottom) Alignment.BottomCenter else Alignment.TopCenter
         ) {
@@ -86,29 +87,33 @@ fun FloatingAlertBanner(alert: AlertBannerState?) {
                 } else {
                     Color(0xF2FFFFFF)
                 }
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = bannerBg,
-                    border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                    shadowElevation = 10.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                // 预留圆角阴影缓冲间距，防止 slideInVertically + fadeIn 进场期间硬切底部阴影形成矩形黑边
+                Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = bannerBg,
+                        border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                        shadowElevation = 10.dp
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(dimens.iconLg)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = activeAlert.message,
-                            fontSize = dimens.textBase,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 36.dp, vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier.size(dimens.iconLg)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = activeAlert.message,
+                                fontSize = dimens.textBase,
+                                fontWeight = FontWeight.Black,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }

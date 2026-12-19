@@ -33,7 +33,10 @@ data class PassNoteDto(
     val updatedAt: Long? = null,
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
-    val uris: List<String> = emptyList()
+    val uris: List<String> = emptyList(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val totpUri: String? = null
 )
 
 @Serializable
@@ -103,10 +106,48 @@ data class BackupCryptoDto(
     val tagLength: Int = 128
 )
 
+enum class BackupTotpExportScope {
+    ALL,
+    BOUND_ONLY,
+    NONE
+}
+
+data class BackupExportOptions(
+    val includeAutofill: Boolean = true,
+    val totpScope: BackupTotpExportScope = BackupTotpExportScope.ALL
+)
+
+@Serializable
+data class BackupTotpPoolVaultDto(
+    val crypto: BackupCryptoDto,
+    val ciphertext: String,
+    val checksum: String
+)
+
+@Serializable
+data class TotpPoolBackupPayloadDto(
+    val uris: List<String> = emptyList(),
+    val quickOrder: List<String> = emptyList()
+)
+
 @Serializable
 data class BackupV2PackageDto(
     val format: String = "laclave_vault_backup",
     val version: Int = 2,
+    val createdAt: Long,
+    val kdf: BackupKdfDto,
+    val crypto: BackupCryptoDto,
+    val ciphertext: String,
+    val checksum: String,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val totpPoolVault: BackupTotpPoolVaultDto? = null
+)
+
+@Serializable
+data class TotpBackupV1PackageDto(
+    val format: String = "laclave_totp_backup",
+    val version: Int = 1,
     val createdAt: Long,
     val kdf: BackupKdfDto,
     val crypto: BackupCryptoDto,
@@ -116,7 +157,9 @@ data class BackupV2PackageDto(
 
 data class BackupImportResult(
     val notes: List<PassNoteDto>,
-    val version: Int
+    val version: Int,
+    val poolTotpUris: List<String> = emptyList(),
+    val quickTotpOrderKeys: List<String> = emptyList()
 )
 
 data class LegacyPrefsSnapshot(

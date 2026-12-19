@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.state.MainTab
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
@@ -36,6 +37,7 @@ fun TopNavHeader(
 ) {
     ExemptLargeOnlyFontScale {
         val dimens = LocalLaClaveDimens.current
+        val s = LocalAppStrings.current
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val topPad = maxOf(statusBarTop + 4.dp, 45.dp)
         Row(
@@ -51,7 +53,7 @@ fun TopNavHeader(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = "退出应用",
+                    contentDescription = s.cdExitApp,
                     tint = adaptAccentColor(Color(0xFFFFB74D), isDark),
                     modifier = Modifier
                         .size(dimens.iconLg)
@@ -67,7 +69,7 @@ fun TopNavHeader(
             }
 
             LaClaveSegmentedControl(
-                options = listOf("搜索", "仓库"),
+                options = listOf(s.navSearch, s.navVault),
                 selectedIndex = selectedIdx,
                 activeTextColor = MaterialTheme.colorScheme.onBackground,
                 isDark = isDark,
@@ -90,7 +92,7 @@ fun TopNavHeader(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Settings,
-                    contentDescription = "密码本设置",
+                    contentDescription = s.cdSettings,
                     tint = if (activeTab == MainTab.SETTINGS) {
                         MaterialTheme.colorScheme.onBackground
                     } else {

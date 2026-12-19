@@ -36,6 +36,7 @@ data class VaultEntryEntity(
     val accountEnc: String,
     val passwordEnc: String? = null,
     val extraEnc: String? = null,
+    val totpEnc: String? = null,
     val createdAt: Long = 0L,
     val updatedAt: Long? = null,
     val isDeleted: Boolean = false
@@ -94,5 +95,16 @@ data class PasskeyCredentialEntity(
     val privateKeyEnc: String,
     val signCount: Long = 0L,
     val createdAt: Long = 0L
+)
+
+/**
+ * M10+ 外部导入 TOTP 暂存池表：与主表密文隔离加密，绑定账号后原子消费删除
+ */
+@Entity(tableName = "imported_totps")
+data class ImportedTotpEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    val totpUriEnc: String,
+    val importedAt: Long = 0L
 )
 

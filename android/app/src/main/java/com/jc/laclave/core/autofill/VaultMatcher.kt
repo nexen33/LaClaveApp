@@ -1,6 +1,7 @@
 package com.jc.laclave.core.autofill
 
 import com.jc.laclave.core.crypto.PassNoteDto
+import java.util.Locale
 
 enum class AutofillMatchTier {
     EXACT,
@@ -195,6 +196,79 @@ object VaultMatcher {
         }
 
         return exactMatches + baseDomainMatches
+    }
+
+    private val pinyinIcuCollator: android.icu.text.Collator? by lazy {
+        runCatching {
+            android.icu.text.Collator.getInstance(Locale.forLanguageTag("zh-Hans-u-co-pinyin")).freeze()
+        }.getOrNull()
+    }
+
+    /**
+     * TOTP 绑定推荐评分：主分直接复用全局 scoreTitleAffinity（含 80+ 品牌别名与容错），
+     * 账号匹配仅在标题已命中的前提下提供 0..15 辅助破局分，绝不让共用邮箱淹没推荐区
+     */
+    fun scoreTotpAffinity(
+        accountTitle: String,
+        accountName: String,
+        issuer: String,
+        totpAccount: String
+    ): Int {
+        val titleScore = if (accountTitle.isNotBlank() && issuer.isNotBlank()) {
+            scoreTitleAffinity(title = accountTitle, candidateName = issuer)
+        } else {
+            0
+        }
+        if (titleScore < 40) return titleScore
+        val normAcc = accountName.trim().lowercase(Locale.ROOT)
+        val normTotpAcc = totpAccount.trim().lowercase(Locale.ROOT)
+        val accountBonus = when {
+            normAcc.isEmpty() || normTotpAcc.isEmpty() -> 0
+            normAcc == normTotpAcc -> 15
+            minOf(normAcc.length, normTotpAcc.length) >= 4 &&
+                (normAcc.contains(normTotpAcc) || normTotpAcc.contains(normAcc)) -> 8
+            else -> 0
+        }
+        return titleScore + accountBonus
+    }
+
+    /**
+     * TOTP 提供方四桶排序：英文 A–Z (0) → 数字 0–9 (1) → 中文拼音 A–Z (2) → 其他/空串 (3)
+     */
+    fun compareIssuerAtoZPinyin(issuerA: String, issuerB: String): Int {
+        val a = issuerA.trim()
+        val b = issuerB.trim()
+        val bucketA = issuerSortBucket(a)
+        val bucketB = issuerSortBucket(b)
+        if (bucketA != bucketB) return bucketA.compareTo(bucketB)
+        return when (bucketA) {
+            0 -> {
+                val lowerCmp = a.lowercase(Locale.ROOT).compareTo(b.lowercase(Locale.ROOT))
+                if (lowerCmp != 0) lowerCmp else a.compareTo(b)
+            }
+            1 -> a.compareTo(b)
+            2 -> {
+                val icu = pinyinIcuCollator
+                val cmp = if (icu != null) {
+                    icu.compare(a, b)
+                } else {
+                    java.text.Collator.getInstance(Locale.CHINA).compare(a, b)
+                }
+                if (cmp != 0) cmp else a.compareTo(b)
+            }
+            else -> a.lowercase(Locale.ROOT).compareTo(b.lowercase(Locale.ROOT))
+        }
+    }
+
+    private fun issuerSortBucket(trimmed: String): Int {
+        if (trimmed.isEmpty()) return 3
+        val cp = trimmed.codePointAt(0)
+        return when {
+            cp in 'A'.code..'Z'.code || cp in 'a'.code..'z'.code -> 0
+            cp in '0'.code..'9'.code -> 1
+            Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN -> 2
+            else -> 3
+        }
     }
 
     /**

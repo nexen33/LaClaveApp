@@ -7,16 +7,23 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -36,6 +44,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +56,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,39 +75,67 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.totp.TotpGenerator
 import com.jc.laclave.data.vault.VibrantColors
 import com.jc.laclave.ui.components.ColorPaletteGrid
+import com.jc.laclave.ui.components.DrawerBottomActionBar
+import com.jc.laclave.ui.components.LaClaveHaptics
 import com.jc.laclave.ui.components.LaClaveInputBox
+import com.jc.laclave.ui.components.RandomBadgeIcon
+import com.jc.laclave.ui.components.TotpBadgeIcon
+import com.jc.laclave.ui.components.TotpOffBadgeIcon
 import com.jc.laclave.ui.components.jellyClickable
+import com.jc.laclave.ui.components.rememberSteppedTotpProgress
+import com.jc.laclave.ui.components.rememberTotpSnapshot
+import com.jc.laclave.ui.i18n.AppLanguage
+import com.jc.laclave.ui.i18n.LocalAppStrings
+import com.jc.laclave.ui.i18n.VaultLayoutPolicy
 import com.jc.laclave.ui.state.EditorDraft
+import com.jc.laclave.ui.state.PasswordGenConfig
 import com.jc.laclave.ui.state.PasswordGenerator
+import com.jc.laclave.ui.state.PasswordStrengthAdvisor
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalFontSizeMode
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
+import com.jc.laclave.ui.theme.adaptAccentColor
 import com.jc.laclave.ui.theme.onAccentColor
 import com.jc.laclave.ui.theme.parseHexColor
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.roundToInt
+
+enum class ActiveTopConfigDrawer { NONE, AUTOFILL, TOTP, PASSWORD_GEN }
 
 /**
  * 1:1 复刻原版 PassDrawer.tsx 贴底双横线物理拉出抽屉：
@@ -103,7 +143,7 @@ import kotlin.math.roundToInt
  * - 展开态顶部留白 5dp 紧贴顶栏下方；下滑关闭期间保留表单内容直至沉底
  * - 全部输入框采用无浮动标签原生圆角方框 LaClaveInputBox，内嵌分类浮层与「随机」按钮
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun PassEditorDrawer(
     isOpen: Boolean,
@@ -111,21 +151,39 @@ fun PassEditorDrawer(
     isDark: Boolean,
     editingNote: PassNoteDto?,
     editorUris: List<String>,
+    editorTotpUri: String?,
     editorDraft: EditorDraft?,
     isAutofillConfigOpen: Boolean,
+    isTotpConfigOpen: Boolean = false,
+    isPasswordGenOpen: Boolean = false,
     magneticTopDrawerBottomPx: Float?,
+    magneticTotpTopDrawerBottomPx: Float? = null,
+    magneticPasswordGenTopDrawerBottomPx: Float? = null,
+    passwordGenConfig: PasswordGenConfig = PasswordGenConfig(),
     allNotes: List<PassNoteDto>,
     onOpenNew: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (PassNoteDto) -> Unit,
     onRequestDelete: (Long) -> Unit,
     onOpenAutofillBinding: (accentHex: String) -> Unit,
+    onOpenTotpConfig: (accentHex: String) -> Unit = {},
+    onOpenPasswordGenerator: (accentHex: String) -> Unit = {},
     onDraftChange: (EditorDraft) -> Unit,
+    initialTitleRowBottomInDrawerPx: Float = 0f,
+    initialPasswordRowBottomInDrawerPx: Float = 0f,
+    initialAccountRowBottomInDrawerPx: Float = 0f,
+    onTitleRowBottomMeasured: (Float) -> Unit = {},
+    onPasswordRowBottomMeasured: (Float) -> Unit = {},
+    onAccountRowBottomMeasured: (Float) -> Unit = {},
     onBaseSunkTopMeasured: (Float) -> Unit,
+    onTotpSunkTopMeasured: (Float) -> Unit = {},
+    onTotpAddedSunkTopMeasured: (Float) -> Unit = {},
+    onSensitivePasswordVisibleChanged: (Boolean) -> Unit = {},
     onShowAlert: (String) -> Unit
 ) {
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
+    val view = LocalView.current
     val dimens = LocalLaClaveDimens.current
     val fontMode = LocalFontSizeMode.current
     val scope = rememberCoroutineScope()
@@ -138,8 +196,10 @@ fun PassEditorDrawer(
         }
         map
     }
-    val existingCats = remember(categoryColorMap) {
-        (listOf("银行", "邮箱", "其他") + categoryColorMap.keys).distinct()
+    val s = LocalAppStrings.current
+    val defaultPrimaryCat = s.defaultPresetCategories.first()
+    val existingCats = remember(categoryColorMap, s.defaultPresetCategories) {
+        (s.defaultPresetCategories + categoryColorMap.keys).distinct()
     }
     val usedColors = remember(categoryColorMap) { categoryColorMap.values.toSet() }
     val isOverloaded = usedColors.size >= VibrantColors.PALETTE.size
@@ -151,15 +211,37 @@ fun PassEditorDrawer(
     var cachedUris by remember { mutableStateOf<List<String>>(emptyList()) }
     var displayedUris by remember { mutableStateOf<List<String>>(emptyList()) }
     var wasAutofillConfigOpen by remember { mutableStateOf(false) }
+    var cachedTotpUri by remember { mutableStateOf<String?>(null) }
+    var displayedTotpUri by remember { mutableStateOf<String?>(null) }
+    var wasTotpConfigOpen by remember { mutableStateOf(false) }
+    val isAnyConfigOpen = isAutofillConfigOpen || isTotpConfigOpen || isPasswordGenOpen
     var title by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("银行") }
+    var selectedCategory by remember { mutableStateOf(defaultPrimaryCat) }
     var isCustomCategory by remember { mutableStateOf(false) }
     var customCategoryName by remember { mutableStateOf("") }
-    var selectedColorHex by remember { mutableStateOf(categoryColorMap["银行"] ?: fallbackColor) }
+    var selectedColorHex by remember { mutableStateOf(categoryColorMap[defaultPrimaryCat] ?: fallbackColor) }
     var account by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var extra by remember { mutableStateOf("") }
     var catMenuExpanded by remember { mutableStateOf(false) }
+    var renderCatMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(catMenuExpanded) {
+        if (catMenuExpanded) {
+            renderCatMenu = true
+        } else {
+            kotlinx.coroutines.delay(150L)
+            renderCatMenu = false
+        }
+    }
+
+    val draftNewNoteId = remember(isOpen, cachedEditingId) { System.currentTimeMillis() }
+    val hasVisiblePassword = isOpen && password.isNotBlank()
+    LaunchedEffect(hasVisiblePassword) {
+        onSensitivePasswordVisibleChanged(hasVisiblePassword)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onSensitivePasswordVisibleChanged(false) }
+    }
 
     fun syncDraft(
         nextEditingId: Long? = cachedEditingId,
@@ -170,7 +252,8 @@ fun PassEditorDrawer(
         nextColorHex: String = selectedColorHex,
         nextAccount: String = account,
         nextPassword: String = password,
-        nextExtra: String = extra
+        nextExtra: String = extra,
+        nextTotpUri: String? = cachedTotpUri
     ) {
         onDraftChange(
             EditorDraft(
@@ -182,7 +265,9 @@ fun PassEditorDrawer(
                 selectedColorHex = nextColorHex,
                 account = nextAccount,
                 password = nextPassword,
-                extra = nextExtra
+                extra = nextExtra,
+                totpUri = nextTotpUri,
+                selectedPoolTotpId = editorDraft?.selectedPoolTotpId
             )
         )
     }
@@ -204,14 +289,28 @@ fun PassEditorDrawer(
             } else {
                 cachedEditingId = editingNote?.id
                 title = editingNote?.title ?: ""
-                selectedCategory = editingNote?.category ?: "银行"
+                selectedCategory = editingNote?.category ?: defaultPrimaryCat
                 isCustomCategory = false
                 customCategoryName = ""
-                selectedColorHex = editingNote?.color ?: categoryColorMap["银行"] ?: fallbackColor
+                selectedColorHex = editingNote?.color ?: categoryColorMap[defaultPrimaryCat] ?: fallbackColor
                 account = editingNote?.account ?: ""
                 password = editingNote?.password ?: ""
                 extra = editingNote?.extra ?: ""
             }
+            catMenuExpanded = false
+        }
+    }
+    LaunchedEffect(isOpen, editorDraft?.password) {
+        if (isOpen) {
+            val draftPwd = editorDraft?.password
+            if (draftPwd != null && draftPwd != password) {
+                password = draftPwd
+            }
+        }
+    }
+    LaunchedEffect(isPasswordGenOpen) {
+        if (isPasswordGenOpen) {
+            focusManager.clearFocus(force = true)
             catMenuExpanded = false
         }
     }
@@ -235,6 +334,25 @@ fun PassEditorDrawer(
             displayedUris = cachedUris
         }
     }
+    LaunchedEffect(isOpen, editorTotpUri) {
+        if (isOpen) {
+            cachedTotpUri = editorTotpUri
+            if (!isTotpConfigOpen && !wasTotpConfigOpen) {
+                displayedTotpUri = editorTotpUri
+            }
+        }
+    }
+    LaunchedEffect(isTotpConfigOpen) {
+        if (isTotpConfigOpen) {
+            wasTotpConfigOpen = true
+            focusManager.clearFocus(force = true)
+            catMenuExpanded = false
+        } else if (wasTotpConfigOpen) {
+            delay(170L)
+            wasTotpConfigOpen = false
+            displayedTotpUri = cachedTotpUri
+        }
+    }
 
     val activeCatName = if (isCustomCategory) customCategoryName.trim() else selectedCategory
     val boundColorHex = categoryColorMap[activeCatName]
@@ -247,9 +365,51 @@ fun PassEditorDrawer(
     }
     val activeAccent = parseHexColor(selectedColorHex, isDark = isDark)
 
+    LaunchedEffect(isOpen) {
+        if (isOpen) {
+            LaClaveHaptics.lightImpact(view)
+        }
+    }
+
     var containerTopInRootPx by remember { mutableStateOf(0f) }
     var surfaceTopInRootPx by remember { mutableStateOf(0f) }
-    var titleRowBottomInDrawerPx by remember { mutableStateOf(0f) }
+    var titleRowBottomInDrawerPx by remember { mutableStateOf(initialTitleRowBottomInDrawerPx) }
+    var passwordRowBottomInDrawerPx by remember { mutableStateOf(initialPasswordRowBottomInDrawerPx) }
+    var accountRowBottomInDrawerPx by remember { mutableStateOf(initialAccountRowBottomInDrawerPx) }
+    LaunchedEffect(initialTitleRowBottomInDrawerPx) {
+        if (initialTitleRowBottomInDrawerPx > 0f && titleRowBottomInDrawerPx <= 0f) {
+            titleRowBottomInDrawerPx = initialTitleRowBottomInDrawerPx
+        }
+    }
+    LaunchedEffect(initialPasswordRowBottomInDrawerPx) {
+        if (initialPasswordRowBottomInDrawerPx > 0f && passwordRowBottomInDrawerPx <= 0f) {
+            passwordRowBottomInDrawerPx = initialPasswordRowBottomInDrawerPx
+        }
+    }
+    LaunchedEffect(initialAccountRowBottomInDrawerPx) {
+        if (initialAccountRowBottomInDrawerPx > 0f && accountRowBottomInDrawerPx <= 0f) {
+            accountRowBottomInDrawerPx = initialAccountRowBottomInDrawerPx
+        }
+    }
+    var latchedTopDrawer by remember { mutableStateOf(ActiveTopConfigDrawer.NONE) }
+    LaunchedEffect(
+        isAutofillConfigOpen,
+        isTotpConfigOpen,
+        isPasswordGenOpen,
+        magneticTopDrawerBottomPx,
+        magneticTotpTopDrawerBottomPx,
+        magneticPasswordGenTopDrawerBottomPx
+    ) {
+        when {
+            isPasswordGenOpen -> latchedTopDrawer = ActiveTopConfigDrawer.PASSWORD_GEN
+            isTotpConfigOpen -> latchedTopDrawer = ActiveTopConfigDrawer.TOTP
+            isAutofillConfigOpen -> latchedTopDrawer = ActiveTopConfigDrawer.AUTOFILL
+            magneticPasswordGenTopDrawerBottomPx == null &&
+                magneticTotpTopDrawerBottomPx == null &&
+                magneticTopDrawerBottomPx == null ->
+                latchedTopDrawer = ActiveTopConfigDrawer.NONE
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -273,11 +433,39 @@ fun PassEditorDrawer(
         } else {
             fullHeightPx * 0.65f
         }
-        val isMagneticActive = isOpen && (isAutofillConfigOpen || magneticTopDrawerBottomPx != null)
+        val measuredTotpSunkOffsetPx = if (accountRowBottomInDrawerPx > 0f) {
+            (fullHeightPx - accountRowBottomInDrawerPx - navBarBottomPx - with(density) { 10.dp.toPx() })
+                .coerceIn(fullHeightPx * 0.28f, fullHeightPx * 0.72f)
+        } else {
+            fullHeightPx * 0.52f
+        }
+        val measuredPasswordSunkOffsetPx = if (passwordRowBottomInDrawerPx > 0f) {
+            (fullHeightPx - passwordRowBottomInDrawerPx - navBarBottomPx - with(density) { 10.dp.toPx() })
+                .coerceIn(fullHeightPx * 0.18f, fullHeightPx * 0.65f)
+        } else {
+            fullHeightPx * 0.36f
+        }
+        val activeMagneticBottomPx = when (latchedTopDrawer) {
+            ActiveTopConfigDrawer.PASSWORD_GEN -> magneticPasswordGenTopDrawerBottomPx
+            ActiveTopConfigDrawer.TOTP -> magneticTotpTopDrawerBottomPx
+            ActiveTopConfigDrawer.AUTOFILL -> magneticTopDrawerBottomPx
+            ActiveTopConfigDrawer.NONE ->
+                magneticPasswordGenTopDrawerBottomPx ?: magneticTotpTopDrawerBottomPx ?: magneticTopDrawerBottomPx
+        }
+        val activeMaxSunkOffsetPx = if (
+            latchedTopDrawer == ActiveTopConfigDrawer.TOTP ||
+            latchedTopDrawer == ActiveTopConfigDrawer.PASSWORD_GEN
+        ) {
+            // 常规长屏下 activeMagneticBottomPx 严格贴合 measuredTotpSunkOffsetPx；短屏触发最小高度兜底时允许继续跟手磁吸下压
+            maxOf(measuredTotpSunkOffsetPx, fullHeightPx * 0.85f)
+        } else {
+            measuredSunkOffsetPx
+        }
+        val isMagneticActive = isOpen && (isAnyConfigOpen || activeMagneticBottomPx != null)
         val targetOffsetPx = when {
-            isMagneticActive && magneticTopDrawerBottomPx != null ->
-                (magneticTopDrawerBottomPx + with(density) { 14.dp.toPx() } - containerTopInRootPx)
-                    .coerceIn(openTopPx, measuredSunkOffsetPx)
+            isMagneticActive && activeMagneticBottomPx != null ->
+                (activeMagneticBottomPx + with(density) { 14.dp.toPx() } - containerTopInRootPx)
+                    .coerceIn(openTopPx, activeMaxSunkOffsetPx)
             isOpen -> openTopPx
             isSearchDrawerHidden -> fullHeightPx + handleHeightPx
             else -> collapsedOffsetPx
@@ -292,6 +480,16 @@ fun PassEditorDrawer(
                 onBaseSunkTopMeasured(containerTopInRootPx + measuredSunkOffsetPx)
             }
         }
+        LaunchedEffect(isOpen, containerTopInRootPx, measuredTotpSunkOffsetPx) {
+            if (isOpen) {
+                onTotpSunkTopMeasured(containerTopInRootPx + measuredTotpSunkOffsetPx)
+            }
+        }
+        LaunchedEffect(isOpen, containerTopInRootPx, measuredPasswordSunkOffsetPx) {
+            if (isOpen) {
+                onTotpAddedSunkTopMeasured(containerTopInRootPx + measuredPasswordSunkOffsetPx)
+            }
+        }
 
         // 顶部配置抽屉存在期间由其可视底边单源磁吸驱动，始终锁紧 14dp 间距
         LaunchedEffect(isMagneticActive, targetOffsetPx) {
@@ -301,8 +499,8 @@ fun PassEditorDrawer(
         }
 
         // 非人为销毁兜底：若配置抽屉已不存在于组合树，强制将主编辑抽屉回位至常规位置
-        LaunchedEffect(isOpen, isAutofillConfigOpen, magneticTopDrawerBottomPx) {
-            if (isOpen && isAutofillConfigOpen && magneticTopDrawerBottomPx == null) {
+        LaunchedEffect(isOpen, isAnyConfigOpen, activeMagneticBottomPx) {
+            if (isOpen && isAnyConfigOpen && activeMagneticBottomPx == null) {
                 delay(480L)
                 if (!isGestureDragging) {
                     isProgrammaticTransition = true
@@ -368,8 +566,8 @@ fun PassEditorDrawer(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(isOpen, isAutofillConfigOpen, fullHeightPx, collapsedOffsetPx) {
-                            if (isAutofillConfigOpen) return@pointerInput
+                        .pointerInput(isOpen, isAnyConfigOpen, fullHeightPx, collapsedOffsetPx) {
+                            if (isAnyConfigOpen) return@pointerInput
                             detectVerticalDragGestures(
                                 onDragStart = {
                                     isGestureDragging = true
@@ -431,7 +629,7 @@ fun PassEditorDrawer(
                             )
                         }
                         .clickable(
-                            enabled = !isOpen && !isAutofillConfigOpen,
+                            enabled = !isOpen && !isAnyConfigOpen,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) { onOpenNew() }
@@ -479,7 +677,7 @@ fun PassEditorDrawer(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = if (cachedEditingId != null) "编辑账号" else "新增账号",
+                                        text = if (cachedEditingId != null) s.editorEditAccount else s.editorNewAccount,
                                         fontSize = headerDimens.text2xl,
                                         fontWeight = FontWeight.Black,
                                         color = primaryText,
@@ -505,7 +703,7 @@ fun PassEditorDrawer(
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Text(
-                                                text = "删除",
+                                                text = s.delete,
                                                 fontSize = headerDimens.textSm,
                                                 fontWeight = LaClaveBoldWeight,
                                                 color = delFg,
@@ -536,7 +734,7 @@ fun PassEditorDrawer(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(badgeBg)
-                                        .jellyClickable(enabled = !isAutofillConfigOpen) {
+                                        .jellyClickable(enabled = !isAnyConfigOpen) {
                                             onOpenAutofillBinding(selectedColorHex)
                                         }
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -562,7 +760,7 @@ fun PassEditorDrawer(
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Text(
-                                                text = if (configured) "自动填充" else "配置自动填充",
+                                                text = if (configured) s.editorAutofillConfigured else s.editorConfigureAutofill,
                                                 fontSize = headerDimens.textSm,
                                                 fontWeight = LaClaveBoldWeight,
                                                 color = badgeFg,
@@ -586,47 +784,156 @@ fun PassEditorDrawer(
                             .fillMaxWidth()
                             .graphicsLayer { alpha = drawerContentAlpha }
                     ) {
-                        val isCompactKeyboardViewport = maxHeight < 380.dp
+                        val viewportHeightDp = maxHeight
+                        val imeBottomPx = WindowInsets.ime.getBottom(density)
+                        val isImeVisible = imeBottomPx > 0
+                        val textMeasurer = rememberTextMeasurer()
+
+                        val formScrollState = rememberScrollState()
+                        val extraInternalScrollState = rememberScrollState()
+                        var focusedField by remember(isOpen) { mutableStateOf<String?>(null) }
+
+                        val titleBringer = remember { BringIntoViewRequester() }
+                        val accountBringer = remember { BringIntoViewRequester() }
+                        val passwordBringer = remember { BringIntoViewRequester() }
+                        val extraBringer = remember { BringIntoViewRequester() }
+
+                        var upperFieldsHeightPx by remember { mutableIntStateOf(0) }
+                        var extraLabelRowHeightPx by remember { mutableIntStateOf(0) }
+                        var passwordSectionHeightPx by remember { mutableIntStateOf(0) }
+
+                        val englishSampleHeightPx = remember(dimens.textBase, fontMode) {
+                            textMeasurer.measure(
+                                text = "Ag0",
+                                style = TextStyle(fontSize = dimens.textBase, fontWeight = FontWeight.Normal),
+                                maxLines = 1
+                            ).size.height
+                        }
+                        val editorSingleLineTextHeightDp = maxOf(
+                            20.dp,
+                            with(density) { englishSampleHeightPx.toDp() }
+                        )
+                        val editorSingleLineBoxHeightDp = maxOf(
+                            44.dp,
+                            editorSingleLineTextHeightDp + 24.dp
+                        )
+                        val fiveLineTextHeightPx = remember(dimens.textBase, fontMode) {
+                            textMeasurer.measure(
+                                text = "中\n中\n中\n中\n中",
+                                style = TextStyle(fontSize = dimens.textBase, fontWeight = FontWeight.Normal)
+                            ).size.height
+                        }
+                        val minFiveLineExtraHeightDp = with(density) { fiveLineTextHeightPx.toDp() } + 28.dp + 6.dp
+
+                        val naturalExtraHeightDp = if (upperFieldsHeightPx > 0 && extraLabelRowHeightPx > 0) {
+                            val usedDp = 14.dp + 12.dp + 10.dp + with(density) { (upperFieldsHeightPx + extraLabelRowHeightPx).toDp() }
+                            (viewportHeightDp - usedDp).coerceAtLeast(60.dp)
+                        } else {
+                            96.dp
+                        }
+                        val isExtraFocused = focusedField == "extra"
+                        val targetExtraBoxHeightDp = if (isExtraFocused && naturalExtraHeightDp < minFiveLineExtraHeightDp) {
+                            minFiveLineExtraHeightDp
+                        } else {
+                            naturalExtraHeightDp
+                        }
+                        val animatedExtraBoxHeightDp by animateDpAsState(
+                            targetValue = targetExtraBoxHeightDp,
+                            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                            label = "extra_focus_stretch_height"
+                        )
+
+                        LaunchedEffect(isOpen) {
+                            if (!isOpen) {
+                                focusedField = null
+                            }
+                        }
+
+                        LaunchedEffect(focusedField, imeBottomPx, targetExtraBoxHeightDp) {
+                            val activeBringer = when (focusedField) {
+                                "title" -> titleBringer
+                                "account" -> accountBringer
+                                "password" -> passwordBringer
+                                "extra" -> extraBringer
+                                else -> null
+                            }
+                            if (activeBringer != null && (isImeVisible || focusedField == "extra")) {
+                                delay(80L)
+                                if (focusedField == "password" && passwordSectionHeightPx > 0) {
+                                    val extraBottomPx = with(density) { 10.dp.toPx() }
+                                    activeBringer.bringIntoView(
+                                        Rect(0f, 0f, 1f, passwordSectionHeightPx.toFloat() + extraBottomPx)
+                                    )
+                                } else {
+                                    activeBringer.bringIntoView()
+                                    if (focusedField == "extra") {
+                                        delay(220L)
+                                        activeBringer.bringIntoView()
+                                    }
+                                }
+                            } else if (!isImeVisible && focusedField == null && formScrollState.value > 0) {
+                                formScrollState.animateScrollTo(0)
+                            }
+                        }
+
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(if (isCompactKeyboardViewport) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                                .padding(start = 25.dp, end = 25.dp, top = 14.dp, bottom = 10.dp),
+                                .verticalScroll(
+                                    state = formScrollState,
+                                    enabled = isImeVisible || focusedField != null || formScrollState.maxValue > 4
+                                )
+                                .padding(start = 25.dp, end = 25.dp, top = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                        var titleBoxHeightPx by remember { mutableIntStateOf(0) }
-                        val syncedFieldHeightDp = if (titleBoxHeightPx > 0) with(density) { titleBoxHeightPx.toDp() } else 46.dp
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .onGloballyPositioned { coords ->
+                                    if (coords.size.height > 0) {
+                                        upperFieldsHeightPx = coords.size.height
+                                    }
+                                },
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(titleBringer)
+                                .onGloballyPositioned { coords ->
                                     val bottomInDrawer = (coords.positionInRoot().y + coords.size.height) - surfaceTopInRootPx
-                                    if (bottomInDrawer > 0f && !isAutofillConfigOpen) {
+                                    if (bottomInDrawer > 0f && !isAnyConfigOpen && !isImeVisible) {
                                         titleRowBottomInDrawerPx = bottomInDrawer
+                                        onTitleRowBottomMeasured(bottomInDrawer)
                                     }
                                 },
                             horizontalArrangement = Arrangement.spacedBy(15.dp)
                         ) {
                             Column(modifier = Modifier.weight(1.3f)) {
-                                Text("账号标题", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
+                                Text(s.editorFieldTitle, fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
                                 LaClaveInputBox(
                                     value = title,
                                     onValueChange = { title = it; syncDraft(nextTitle = it) },
-                                    placeholder = "如: ING Bank",
+                                    placeholder = s.editorFieldTitlePlaceholder,
                                     isDark = isDark,
                                     minHeight = 44.dp,
+                                    fixedSingleLineTextHeight = editorSingleLineTextHeightDp,
                                     fontWeight = LaClaveBoldWeight,
-                                    modifier = Modifier.onGloballyPositioned { titleBoxHeightPx = it.size.height }
+                                    modifier = Modifier
+                                        .onFocusChanged { fs ->
+                                            if (fs.isFocused) focusedField = "title"
+                                            else if (focusedField == "title") focusedField = null
+                                        }
                                 )
                             }
 
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("分类", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
+                                Text(s.editorFieldCategory, fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
                                 if (isCustomCategory) {
                                     LaClaveInputBox(
                                         value = customCategoryName,
                                         onValueChange = {
-                                            if (it.length <= 5) {
+                                            if (VaultLayoutPolicy.isValidCategoryNameLength(it, null, s.language.code)) {
                                                 customCategoryName = it
                                                 val bound = categoryColorMap[it.trim()]
                                                 if (bound != null) selectedColorHex = bound
@@ -635,17 +942,18 @@ fun PassEditorDrawer(
                                                     nextColorHex = bound ?: selectedColorHex
                                                 )
                                             } else {
-                                                onShowAlert("分类名称最多只能输入 5 个字")
+                                                onShowAlert(s.vaultCategoryNameTooLong)
                                             }
                                         },
-                                        placeholder = "输入新分类",
+                                        placeholder = s.editorCustomCategoryPlaceholder,
                                         isDark = isDark,
-                                        minHeight = syncedFieldHeightDp,
-                                        trailingReservedPadding = 32.dp,
+                                        minHeight = editorSingleLineBoxHeightDp,
+                                        fixedSingleLineTextHeight = editorSingleLineTextHeightDp,
+                                        trailingReservedPadding = 22.dp,
                                         trailingContent = {
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
-                                                contentDescription = "取消自定义",
+                                                contentDescription = s.cdCancelCustomCategory,
                                                 tint = mutedColor,
                                                 modifier = Modifier
                                                     .align(Alignment.CenterEnd)
@@ -653,11 +961,11 @@ fun PassEditorDrawer(
                                                     .size(dimens.iconBase)
                                                     .jellyClickable {
                                                         isCustomCategory = false
-                                                        selectedCategory = "银行"
-                                                        val resetColor = categoryColorMap["银行"] ?: fallbackColor
+                                                        selectedCategory = defaultPrimaryCat
+                                                        val resetColor = categoryColorMap[defaultPrimaryCat] ?: fallbackColor
                                                         selectedColorHex = resetColor
                                                         syncDraft(
-                                                            nextSelectedCat = "银行",
+                                                            nextSelectedCat = defaultPrimaryCat,
                                                             nextIsCustomCat = false,
                                                             nextColorHex = resetColor
                                                         )
@@ -671,7 +979,7 @@ fun PassEditorDrawer(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(syncedFieldHeightDp)
+                                                .height(editorSingleLineBoxHeightDp)
                                                 .onGloballyPositioned { catBoxWidthPx = it.size.width }
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .background(pmBg)
@@ -698,14 +1006,14 @@ fun PassEditorDrawer(
                                             )
                                         }
 
-                                        // 真正悬浮在表单之上的圆角滚动分类浮层 (继承 392dp 缩放密度并预留完整投影画布防 PopupWindow 裁剪)
-                                        if (catMenuExpanded && catBoxWidthPx > 0) {
+                                        // 真正悬浮在表单之上的圆角滚动分类浮层 (继承 392dp 缩放密度并预留完整投影画布防 PopupWindow 裁剪，采用纯垂直展开/收起动效)
+                                        if (renderCatMenu && catBoxWidthPx > 0) {
                                             val popupWidthDp = with(density) { catBoxWidthPx.toDp() }
                                             val shadowPadX = 14.dp
                                             val shadowPadTop = 4.dp
                                             val shadowPadBottom = 22.dp
                                             val popupOffsetX = with(density) { (-shadowPadX).roundToPx() }
-                                            val popupOffsetY = with(density) { (syncedFieldHeightDp + 8.dp - shadowPadTop).roundToPx() }
+                                            val popupOffsetY = with(density) { (editorSingleLineBoxHeightDp + 8.dp - shadowPadTop).roundToPx() }
                                             val dropDividerColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
                                             Popup(
                                                 alignment = Alignment.TopStart,
@@ -714,78 +1022,96 @@ fun PassEditorDrawer(
                                                 properties = PopupProperties(focusable = true)
                                             ) {
                                                 CompositionLocalProvider(LocalDensity provides density) {
-                                                    Box(
-                                                        modifier = Modifier.padding(
-                                                            start = shadowPadX,
-                                                            end = shadowPadX,
-                                                            top = shadowPadTop,
-                                                            bottom = shadowPadBottom
-                                                        )
-                                                    ) {
-                                                        Surface(
-                                                            modifier = Modifier
-                                                                .width(popupWidthDp)
-                                                                .heightIn(max = 200.dp)
-                                                                .shadow(
-                                                                    elevation = 16.dp,
-                                                                    shape = RoundedCornerShape(14.dp),
-                                                                    ambientColor = Color.Black.copy(alpha = 0.30f),
-                                                                    spotColor = Color.Black.copy(alpha = 0.30f)
-                                                                ),
-                                                            shape = RoundedCornerShape(14.dp),
-                                                            color = pmBg,
-                                                            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
+                                                    var catMenuAnimVisible by remember { mutableStateOf(false) }
+                                                    LaunchedEffect(catMenuExpanded) {
+                                                        catMenuAnimVisible = catMenuExpanded
+                                                    }
+                                                    Box(modifier = Modifier.width(popupWidthDp + shadowPadX * 2)) {
+                                                        androidx.compose.animation.AnimatedVisibility(
+                                                            visible = catMenuAnimVisible,
+                                                            enter = expandVertically(
+                                                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                                                expandFrom = Alignment.Top
+                                                            ) + fadeIn(tween(160, easing = FastOutSlowInEasing)),
+                                                            exit = shrinkVertically(
+                                                                animationSpec = tween(140, easing = FastOutSlowInEasing),
+                                                                shrinkTowards = Alignment.Top
+                                                            ) + fadeOut(tween(120, easing = FastOutSlowInEasing))
                                                         ) {
-                                                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                                                                existingCats.forEach { cat ->
-                                                                    val isSel = cat == selectedCategory
-                                                                    Box(
-                                                                        modifier = Modifier
-                                                                            .fillMaxWidth()
-                                                                            .clickable {
-                                                                                isCustomCategory = false
-                                                                                selectedCategory = cat
-                                                                                if (!categoryColorMap.containsKey(cat) && isOverloaded) {
-                                                                                    onShowAlert("色盘已全部分配！现开放自由选择。")
-                                                                                }
-                                                                                val nextHex = categoryColorMap[cat] ?: fallbackColor
-                                                                                selectedColorHex = nextHex
-                                                                                catMenuExpanded = false
-                                                                                syncDraft(
-                                                                                    nextSelectedCat = cat,
-                                                                                    nextIsCustomCat = false,
-                                                                                    nextColorHex = nextHex
+                                                            Box(
+                                                                modifier = Modifier.padding(
+                                                                    start = shadowPadX,
+                                                                    end = shadowPadX,
+                                                                    top = shadowPadTop,
+                                                                    bottom = shadowPadBottom
+                                                                )
+                                                            ) {
+                                                                Surface(
+                                                                    modifier = Modifier
+                                                                        .width(popupWidthDp)
+                                                                        .heightIn(max = 200.dp)
+                                                                        .shadow(
+                                                                            elevation = 16.dp,
+                                                                            shape = RoundedCornerShape(14.dp),
+                                                                            ambientColor = Color.Black.copy(alpha = 0.30f),
+                                                                            spotColor = Color.Black.copy(alpha = 0.30f)
+                                                                        ),
+                                                                    shape = RoundedCornerShape(14.dp),
+                                                                    color = pmBg,
+                                                                    border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
+                                                                ) {
+                                                                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                                                                        existingCats.forEach { cat ->
+                                                                            val isSel = cat == selectedCategory
+                                                                            Box(
+                                                                                modifier = Modifier
+                                                                                    .fillMaxWidth()
+                                                                                    .clickable {
+                                                                                        isCustomCategory = false
+                                                                                        selectedCategory = cat
+                                                                                        if (!categoryColorMap.containsKey(cat) && isOverloaded) {
+                                                                                            onShowAlert(s.editorPaletteFullToast)
+                                                                                        }
+                                                                                        val nextHex = categoryColorMap[cat] ?: fallbackColor
+                                                                                        selectedColorHex = nextHex
+                                                                                        catMenuExpanded = false
+                                                                                        syncDraft(
+                                                                                            nextSelectedCat = cat,
+                                                                                            nextIsCustomCat = false,
+                                                                                            nextColorHex = nextHex
+                                                                                        )
+                                                                                    }
+                                                                                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                                                                            ) {
+                                                                                Text(
+                                                                                    text = cat,
+                                                                                    fontSize = dimens.textBase,
+                                                                                    fontWeight = if (isSel) LaClaveBoldWeight else FontWeight.Normal,
+                                                                                    color = if (isSel && categoryColorMap.containsKey(cat)) parseHexColor(categoryColorMap[cat], isDark = isDark) else MaterialTheme.colorScheme.onSurface
                                                                                 )
                                                                             }
-                                                                            .padding(horizontal = 18.dp, vertical = 14.dp)
-                                                                    ) {
-                                                                        Text(
-                                                                            text = cat,
-                                                                            fontSize = dimens.textBase,
-                                                                            fontWeight = if (isSel) LaClaveBoldWeight else FontWeight.Normal,
-                                                                            color = if (isSel && categoryColorMap.containsKey(cat)) parseHexColor(categoryColorMap[cat], isDark = isDark) else MaterialTheme.colorScheme.onSurface
-                                                                        )
-                                                                    }
-                                                                    HorizontalDivider(color = dropDividerColor)
-                                                                }
-                                                                Box(
-                                                                    modifier = Modifier
-                                                                        .fillMaxWidth()
-                                                                        .clickable {
-                                                                            if (isOverloaded) onShowAlert("色盘已全部分配！现开放自由选择。")
-                                                                            isCustomCategory = true
-                                                                            customCategoryName = ""
-                                                                            selectedColorHex = fallbackColor
-                                                                            catMenuExpanded = false
-                                                                            syncDraft(
-                                                                                nextIsCustomCat = true,
-                                                                                nextCustomCatName = "",
-                                                                                nextColorHex = fallbackColor
-                                                                            )
+                                                                            HorizontalDivider(color = dropDividerColor)
                                                                         }
-                                                                        .padding(horizontal = 18.dp, vertical = 14.dp)
-                                                                ) {
-                                                                    Text("自定义", fontSize = dimens.textBase, color = MaterialTheme.colorScheme.onSurface)
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .clickable {
+                                                                                    if (isOverloaded) onShowAlert(s.editorPaletteFullToast)
+                                                                                    isCustomCategory = true
+                                                                                    customCategoryName = ""
+                                                                                    selectedColorHex = fallbackColor
+                                                                                    catMenuExpanded = false
+                                                                                    syncDraft(
+                                                                                        nextIsCustomCat = true,
+                                                                                        nextCustomCatName = "",
+                                                                                        nextColorHex = fallbackColor
+                                                                                    )
+                                                                                }
+                                                                                .padding(horizontal = 18.dp, vertical = 14.dp)
+                                                                        ) {
+                                                                            Text(s.editorCustomCategoryOption, fontSize = dimens.textBase, color = MaterialTheme.colorScheme.onSurface)
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -800,7 +1126,7 @@ fun PassEditorDrawer(
 
                         Column {
                             Text(
-                                text = if (isOverloaded) "标记颜色 (限制解除)" else "标记颜色 (与分类绑定)",
+                                text = if (isOverloaded) s.editorColorLabelUnlocked else s.editorColorLabelBound,
                                 fontSize = dimens.textSm,
                                 fontWeight = LaClaveBoldWeight,
                                 color = mutedColor,
@@ -814,154 +1140,634 @@ fun PassEditorDrawer(
                                     syncDraft(nextColorHex = it)
                                 },
                                 onDisabledClick = {
-                                    onShowAlert(if (boundColorHex != null) "已被绑定颜色" else "已被其他分类占用")
+                                    onShowAlert(if (boundColorHex != null) s.editorColorBoundToast else s.vaultColorOccupied)
                                 },
                                 isDark = isDark
                             )
                         }
 
-                        Column {
-                            Text("账号", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
+                        Column(
+                            modifier = Modifier
+                                .bringIntoViewRequester(accountBringer)
+                                .onGloballyPositioned { coords ->
+                                    val bottomInDrawer = (coords.positionInRoot().y + coords.size.height) - surfaceTopInRootPx
+                                    if (bottomInDrawer > 0f && !isAnyConfigOpen && !isImeVisible) {
+                                        accountRowBottomInDrawerPx = bottomInDrawer
+                                        onAccountRowBottomMeasured(bottomInDrawer)
+                                    }
+                                }
+                        ) {
+                            Text(s.editorFieldAccount, fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
                             LaClaveInputBox(
                                 value = account,
                                 onValueChange = { account = it; syncDraft(nextAccount = it) },
-                                placeholder = "用户名/邮箱/手机号",
+                                placeholder = s.editorFieldAccountPlaceholder,
                                 isDark = isDark,
-                                minHeight = 44.dp
+                                minHeight = 44.dp,
+                                fixedSingleLineTextHeight = editorSingleLineTextHeightDp,
+                                modifier = Modifier.onFocusChanged { fs ->
+                                    if (fs.isFocused) focusedField = "account"
+                                    else if (focusedField == "account") focusedField = null
+                                }
                             )
                         }
 
-                        Column {
-                            Text("密码", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
+                        var randomBtnWidthPx by remember { mutableIntStateOf(0) }
+                        val syncedRandomWidthDp = if (randomBtnWidthPx > 0) with(density) { randomBtnWidthPx.toDp() } else 66.dp
+                        val isWeakDictLoaded by PasswordStrengthAdvisor.isDictionaryLoaded.collectAsState()
+                        var showLowSecurityHint by remember { mutableStateOf(false) }
+                        LaunchedEffect(isOpen, password, isWeakDictLoaded) {
+                            if (!isOpen || password.isEmpty()) {
+                                showLowSecurityHint = false
+                                return@LaunchedEffect
+                            }
+                            val isLow = PasswordStrengthAdvisor.isLowSecurity(password)
+                            if (!isLow) {
+                                // 密码脱离低安全态时立即取消等待并淡出，零滞后
+                                showLowSecurityHint = false
+                            } else if (!showLowSecurityHint) {
+                                // 仅在首次进入低安全态时等待 700ms 停顿后再平滑淡入，持续低安全不重复闪烁
+                                delay(700L)
+                                if (PasswordStrengthAdvisor.isLowSecurity(password)) {
+                                    showLowSecurityHint = true
+                                }
+                            }
+                        }
+                        val lowSecurityAlpha by animateFloatAsState(
+                            targetValue = if (showLowSecurityHint) 1f else 0f,
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                            label = "pwd_low_security_alpha"
+                        )
+                        val lowSecurityRed = adaptAccentColor(Color(0xFFFF3B30), isDark)
+                        val tuneInteraction = remember { MutableInteractionSource() }
+                        val tunePressed by tuneInteraction.collectIsPressedAsState()
+                        val tuneScale by animateFloatAsState(
+                            targetValue = if (tunePressed) 0.90f else 1f,
+                            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+                            label = "pwd_tune_scale"
+                        )
+                        val tuneAlpha by animateFloatAsState(
+                            targetValue = if (tunePressed) 0.65f else 1f,
+                            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+                            label = "pwd_tune_alpha"
+                        )
+                        Column(
+                            modifier = Modifier
+                                .bringIntoViewRequester(passwordBringer)
+                                .onSizeChanged { size ->
+                                    if (size.height > 0) {
+                                        passwordSectionHeightPx = size.height
+                                    }
+                                }
+                                .onGloballyPositioned { coords ->
+                                    val bottomInDrawer = (coords.positionInRoot().y + coords.size.height) - surfaceTopInRootPx
+                                    if (bottomInDrawer > 0f && !isAnyConfigOpen && !isImeVisible) {
+                                        passwordRowBottomInDrawerPx = bottomInDrawer
+                                        onPasswordRowBottomMeasured(bottomInDrawer)
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .padding(bottom = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = s.editorFieldPassword,
+                                        fontSize = dimens.textSm,
+                                        fontWeight = LaClaveBoldWeight,
+                                        color = mutedColor,
+                                        maxLines = 1
+                                    )
+                                    if (lowSecurityAlpha > 0.01f) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = s.editorLowSecurityHint,
+                                            fontSize = dimens.textXs,
+                                            fontWeight = LaClaveBoldWeight,
+                                            color = lowSecurityRed.copy(alpha = lowSecurityAlpha),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                // 与下方「随机」按钮等宽居中对齐的自定义随机密码入口（无边框圆角矩形 + 撑满安全垂直热区）
+                                val tunePillBg = if (isDark) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    Color(0xFFF5F5F7)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .width(syncedRandomWidthDp)
+                                        .clickable(
+                                            interactionSource = tuneInteraction,
+                                            indication = null,
+                                            enabled = isOpen && !isAnyConfigOpen
+                                        ) {
+                                            onOpenPasswordGenerator(selectedColorHex)
+                                        }
+                                        .padding(bottom = 5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer {
+                                                scaleX = tuneScale
+                                                scaleY = tuneScale
+                                                alpha = tuneAlpha
+                                            }
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(tunePillBg)
+                                            .padding(vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = s.cdCustomPasswordGen,
+                                            tint = mutedColor,
+                                            modifier = Modifier.size(dimens.iconSm)
+                                        )
+                                    }
+                                }
+                            }
                             LaClaveInputBox(
                                 value = password,
                                 onValueChange = { password = it; syncDraft(nextPassword = it) },
-                                placeholder = "自定义/随机",
+                                placeholder = s.editorFieldPasswordPlaceholder,
                                 isDark = isDark,
                                 minHeight = 44.dp,
+                                fixedSingleLineTextHeight = editorSingleLineTextHeightDp,
                                 trailingReservedPadding = 68.dp,
+                                modifier = Modifier.onFocusChanged { fs ->
+                                    if (fs.isFocused) focusedField = "password"
+                                    else if (focusedField == "password") focusedField = null
+                                },
                                 trailingContent = {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.CenterEnd)
                                             .padding(4.dp)
                                             .height(36.dp)
+                                            .onGloballyPositioned {
+                                                if (it.size.width in 1..600) {
+                                                    randomBtnWidthPx = it.size.width
+                                                }
+                                            }
                                             .shadow(4.dp, RoundedCornerShape(10.dp), ambientColor = activeAccent, spotColor = activeAccent)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(activeAccent)
                                             .jellyClickable {
-                                                val generated = PasswordGenerator.generate()
+                                                val generated = PasswordGenerator.generate(passwordGenConfig)
                                                 password = generated
                                                 syncDraft(nextPassword = generated)
                                             }
                                             .padding(horizontal = 16.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = "随机",
-                                            fontSize = dimens.textSm,
-                                            fontWeight = LaClaveBoldWeight,
-                                            color = onAccentColor(isDark)
-                                        )
+                                        if (s.language == AppLanguage.ZH) {
+                                            Text(
+                                                text = "随机",
+                                                fontSize = dimens.textSm,
+                                                fontWeight = LaClaveBoldWeight,
+                                                color = onAccentColor(isDark)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = RandomBadgeIcon,
+                                                contentDescription = "Random",
+                                                tint = onAccentColor(isDark),
+                                                modifier = Modifier.size(width = 28.dp, height = 17.dp)
+                                            )
+                                        }
                                     }
                                 }
                             )
                         }
 
-                        Column(
-                            modifier = if (isCompactKeyboardViewport) {
-                                Modifier.fillMaxWidth()
-                            } else {
-                                Modifier.weight(1f).fillMaxWidth()
-                            }
-                        ) {
-                            Text("附加信息 (最多 8 行)", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedColor, modifier = Modifier.padding(bottom = 5.dp))
-                            LaClaveInputBox(
-                                value = extra,
-                                onValueChange = {
-                                    if (it.lines().size <= 8) {
-                                        extra = it
-                                        syncDraft(nextExtra = it)
-                                    } else onShowAlert("最多输入 8 行")
-                                },
-                                placeholder = "如密保问题...",
-                                isDark = isDark,
-                                singleLine = false,
-                                minHeight = 60.dp,
-                                internalScroll = !isCompactKeyboardViewport,
-                                modifier = if (isCompactKeyboardViewport) {
-                                    Modifier.fillMaxWidth().height(96.dp)
-                                } else {
-                                    Modifier.weight(1f).fillMaxWidth()
+                        // 无标题全宽 TOTP 入口条：等高对齐英文密码框；未配置三者等距；配置后先到位再按视觉心理学递减时延淡入对称实心主题槽
+                        val isTotpConfigured = !displayedTotpUri.isNullOrBlank()
+                        val totpSnapshot = rememberTotpSnapshot(displayedTotpUri)
+                        val iconMoveAnim = remember { Animatable(if (isTotpConfigured) 1f else 0f) }
+                        val slotFadeAnim = remember { Animatable(if (isTotpConfigured) 1f else 0f) }
+                        val codeFadeAnim = remember { Animatable(if (isTotpConfigured) 1f else 0f) }
+                        val timerFadeAnim = remember { Animatable(if (isTotpConfigured) 1f else 0f) }
+
+                        LaunchedEffect(isTotpConfigured) {
+                            if (isTotpConfigured) {
+                                if (iconMoveAnim.value < 0.99f) {
+                                    slotFadeAnim.snapTo(0f)
+                                    codeFadeAnim.snapTo(0f)
+                                    timerFadeAnim.snapTo(0f)
+                                    iconMoveAnim.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(
+                                            durationMillis = 300,
+                                            easing = CubicBezierEasing(0.45f, 0f, 1f, 1f)
+                                        )
+                                    )
                                 }
+                                coroutineScope {
+                                    launch {
+                                        slotFadeAnim.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                        )
+                                    }
+                                    launch {
+                                        delay(55L)
+                                        codeFadeAnim.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                        )
+                                    }
+                                    launch {
+                                        delay(90L)
+                                        timerFadeAnim.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                        )
+                                    }
+                                }
+                            } else {
+                                if (slotFadeAnim.value > 0.01f || codeFadeAnim.value > 0.01f || timerFadeAnim.value > 0.01f) {
+                                    coroutineScope {
+                                        launch { slotFadeAnim.animateTo(0f, tween(130)) }
+                                        launch { codeFadeAnim.animateTo(0f, tween(130)) }
+                                        launch { timerFadeAnim.animateTo(0f, tween(130)) }
+                                    }
+                                }
+                                if (iconMoveAnim.value > 0.01f) {
+                                    iconMoveAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = tween(
+                                            durationMillis = 260,
+                                            easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        val moveP = iconMoveAnim.value.coerceIn(0f, 1f)
+                        val slotAlpha = slotFadeAnim.value.coerceIn(0f, 1f)
+                        val codeAlpha = codeFadeAnim.value.coerceIn(0f, 1f)
+                        val timerAlpha = timerFadeAnim.value.coerceIn(0f, 1f)
+                        val hintAlpha = (1f - moveP * 2.5f).coerceIn(0f, 1f)
+
+                        val showConfiguredSurface = isTotpConfigured && (slotAlpha > 0.05f || iconMoveAnim.value >= 0.99f)
+                        val totpTargetBg = if (showConfiguredSurface) {
+                            activeAccent.copy(alpha = if (isDark) 0.16f else 0.11f)
+                        } else {
+                            cancelBg
+                        }
+                        val totpBg by animateColorAsState(
+                            targetValue = totpTargetBg,
+                            animationSpec = tween(220),
+                            label = "editor_totp_bg"
+                        )
+                        val totpTargetBorder = if (showConfiguredSurface) {
+                            borderColor.copy(alpha = 0f)
+                        } else {
+                            borderColor
+                        }
+                        val totpBorder by animateColorAsState(
+                            targetValue = totpTargetBorder,
+                            animationSpec = tween(220),
+                            label = "editor_totp_border"
+                        )
+
+                        var totpBarWidthPx by remember { mutableIntStateOf(0) }
+                        var totpBarLeftInRootPx by remember { mutableStateOf(-1f) }
+                        var idleIconLeftPx by remember { mutableStateOf(-1f) }
+
+                        val slotHeightDp = (editorSingleLineBoxHeightDp - 8.dp).coerceAtLeast(32.dp)
+                        val idleIconSizeDp = 16.dp
+                        val configuredIconSizeDp = (slotHeightDp * 0.62f).coerceIn(20.dp, 26.dp)
+                        // 对称扩宽左侧实心圆角矩形槽：左留白 10dp（外 4dp + 内 10dp = 14dp 对齐上方正文），右对称 10dp
+                        val slotWidthDp = configuredIconSizeDp + 20.dp
+                        val targetIconLeftPx = with(density) { 14.dp.toPx() }
+                        val idleCenterIconLeftPx = if (idleIconLeftPx >= 0f) {
+                            idleIconLeftPx
+                        } else if (totpBarWidthPx > 0) {
+                            ((totpBarWidthPx - with(density) { 102.dp.toPx() }) / 2f).coerceAtLeast(targetIconLeftPx)
+                        } else {
+                            targetIconLeftPx
+                        }
+                        val iconCurrentLeftPx = idleCenterIconLeftPx + (targetIconLeftPx - idleCenterIconLeftPx) * moveP
+                        val animatedIconSizeDp = idleIconSizeDp + (configuredIconSizeDp - idleIconSizeDp) * moveP
+                        val travelIconTint = lerp(mutedColor, activeAccent, moveP)
+                        val resolvedOnAccent = onAccentColor(isDark)
+                        val animatedIconTint = lerp(travelIconTint, resolvedOnAccent, slotAlpha)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(editorSingleLineBoxHeightDp)
+                                .onGloballyPositioned { coords ->
+                                    if (coords.size.width in 1..3000) {
+                                        totpBarWidthPx = coords.size.width
+                                    }
+                                    totpBarLeftInRootPx = coords.positionInRoot().x
+                                }
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(totpBg)
+                                .border(1.dp, totpBorder, RoundedCornerShape(14.dp))
+                                .jellyClickable(enabled = !isAnyConfigOpen) {
+                                    onOpenTotpConfig(selectedColorHex)
+                                },
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            val snap = totpSnapshot
+                            val isExpiring = snap != null && TotpGenerator.isExpiringSoon(snap.remainingSeconds)
+                            val warnColor = adaptAccentColor(Color(0xFFFF3B30), isDark)
+                            val codeColor by animateColorAsState(
+                                targetValue = if (isExpiring) warnColor else primaryText,
+                                animationSpec = tween(220),
+                                label = "editor_totp_code_color"
                             )
+                            val timerColor by animateColorAsState(
+                                targetValue = if (isExpiring) warnColor else activeAccent,
+                                animationSpec = tween(220),
+                                label = "editor_totp_timer_color"
+                            )
+                            val steppedProgress = rememberSteppedTotpProgress(snap, displayedTotpUri)
+                            val timerFillColor = timerColor.copy(alpha = if (isDark) 0.28f else 0.20f)
+
+                            // 已配置态三段式布局（图标到位后按递减视觉时延依次淡入）
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val slotSurfaceBg = if (isDark) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    Color.White.copy(alpha = 0.88f)
+                                }
+                                // 对称实心主题色圆角矩形槽（与「随机」按钮同款实心配色，深色模式同步适配）
+                                Box(
+                                    modifier = Modifier
+                                        .width(slotWidthDp)
+                                        .height(slotHeightDp)
+                                        .graphicsLayer { alpha = slotAlpha }
+                                        .shadow(
+                                            elevation = 4.dp * slotAlpha,
+                                            shape = RoundedCornerShape(10.dp),
+                                            ambientColor = activeAccent,
+                                            spotColor = activeAccent
+                                        )
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(activeAccent)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(slotHeightDp)
+                                        .graphicsLayer { alpha = codeAlpha },
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = snap?.let { TotpGenerator.formatCode(it.code) } ?: "--- ---",
+                                        fontSize = dimens.textXl,
+                                        fontWeight = FontWeight.Black,
+                                        color = codeColor,
+                                        style = TextStyle(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .height(slotHeightDp)
+                                        .width(syncedRandomWidthDp)
+                                        .graphicsLayer { alpha = timerAlpha }
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(slotSurfaceBg)
+                                        .drawBehind {
+                                            val p = steppedProgress.value.coerceIn(0f, 1f)
+                                            if (p > 0f) {
+                                                drawRect(
+                                                    color = timerFillColor,
+                                                    size = Size(size.width * p, size.height)
+                                                )
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = snap?.let { "${it.remainingSeconds}s" } ?: "--",
+                                        fontSize = dimens.textSm,
+                                        fontWeight = LaClaveBoldWeight,
+                                        color = timerColor,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            // 未配置态居中三者严格等距（图标占位 <-> "添加" <-> "TOTP"），并精确采样图标起点
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .graphicsLayer { alpha = hintAlpha },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Spacer(
+                                    modifier = Modifier
+                                        .size(idleIconSizeDp)
+                                        .onGloballyPositioned { coords ->
+                                            if (totpBarLeftInRootPx >= 0f) {
+                                                idleIconLeftPx = coords.positionInRoot().x - totpBarLeftInRootPx
+                                            }
+                                        }
+                                )
+                                Text(
+                                    text = s.editorTotpAdd,
+                                    fontSize = dimens.textBase,
+                                    fontWeight = LaClaveBoldWeight,
+                                    color = mutedColor,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "TOTP",
+                                    fontSize = dimens.textBase,
+                                    fontWeight = LaClaveBoldWeight,
+                                    color = mutedColor,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            // 独立图标层：先慢后快左移到位并放大至目标尺寸，到位后随实心槽淡入变为白色/深色反色图标
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .graphicsLayer { translationX = iconCurrentLeftPx }
+                                    .size(animatedIconSizeDp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (moveP < 0.99f) {
+                                    Icon(
+                                        imageVector = TotpOffBadgeIcon,
+                                        contentDescription = null,
+                                        tint = animatedIconTint,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .alpha(1f - moveP)
+                                    )
+                                }
+                                if (moveP > 0.01f) {
+                                    Icon(
+                                        imageVector = TotpBadgeIcon,
+                                        contentDescription = null,
+                                        tint = animatedIconTint,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .alpha(moveP)
+                                    )
+                                }
+                            }
+                        }
+                        }
+
+                        var extraTitleTextHeightPx by remember { mutableIntStateOf(0) }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.size.height > 0) {
+                                            extraLabelRowHeightPx = coords.size.height
+                                        }
+                                    }
+                            ) {
+                                Text(
+                                    text = s.editorFieldExtra,
+                                    fontSize = dimens.textSm,
+                                    fontWeight = LaClaveBoldWeight,
+                                    color = mutedColor,
+                                    modifier = Modifier
+                                        .padding(bottom = 5.dp)
+                                        .onGloballyPositioned { coords ->
+                                            if (coords.size.height > 0) {
+                                                extraTitleTextHeightPx = coords.size.height
+                                            }
+                                        }
+                                )
+                                // 内部滚动触控温和外扩：仅覆盖小标题下半高及下方 5dp 间距，不侵入上半部分
+                                val topBridgeDp = (with(density) { (extraTitleTextHeightPx / 2f).toDp() } + 5.dp)
+                                    .coerceIn(9.dp, 18.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .height(topBridgeDp)
+                                        .pointerInput(extraInternalScrollState) {
+                                            detectVerticalDragGestures { change, dragAmount ->
+                                                if (extraInternalScrollState.maxValue > 0) {
+                                                    change.consume()
+                                                    scope.launch { extraInternalScrollState.scrollBy(-dragAmount) }
+                                                }
+                                            }
+                                        }
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewRequester(extraBringer)
+                            ) {
+                                LaClaveInputBox(
+                                    value = extra,
+                                    onValueChange = {
+                                        if (it.lines().size <= 8) {
+                                            extra = it
+                                            syncDraft(nextExtra = it)
+                                        } else onShowAlert(s.editorFieldExtraMaxLinesToast)
+                                    },
+                                    placeholder = s.editorFieldExtraPlaceholder,
+                                    isDark = isDark,
+                                    singleLine = false,
+                                    minHeight = 60.dp,
+                                    internalScroll = true,
+                                    externalScrollState = extraInternalScrollState,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(animatedExtraBoxHeightDp)
+                                        .onFocusChanged { fs ->
+                                            if (fs.isFocused) focusedField = "extra"
+                                            else if (focusedField == "extra") focusedField = null
+                                        }
+                                )
+                                // 底部 10dp 留白同作内部滚动外扩热区，且纳入 BringIntoView 范围以预留底部呼吸距离
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(10.dp)
+                                        .pointerInput(extraInternalScrollState) {
+                                            detectVerticalDragGestures { change, dragAmount ->
+                                                if (extraInternalScrollState.maxValue > 0) {
+                                                    change.consume()
+                                                    scope.launch { extraInternalScrollState.scrollBy(-dragAmount) }
+                                                }
+                                            }
+                                        }
+                                )
+                            }
                         }
                         }
                     }
 
                     HorizontalDivider(color = dividerColor)
-                    Row(
+                    DrawerBottomActionBar(
+                        isDark = isDark,
+                        accentColor = activeAccent,
+                        confirmText = s.editorConfirmSave,
+                        cancelBgColor = cancelBg,
                         modifier = Modifier
-                            .fillMaxWidth()
                             .navigationBarsPadding()
-                            .then(if (!isAutofillConfigOpen) Modifier.imePadding() else Modifier)
-                            .padding(horizontal = 25.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp)
-                    ) {
-                        val btnModifier = if (fontMode == "large") Modifier.weight(1f).height(56.dp) else Modifier.weight(1f)
-                        Box(
-                            modifier = btnModifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(cancelBg)
-                                .jellyClickable(onClick = onDismiss)
-                                .then(if (fontMode != "large") Modifier.padding(vertical = 15.dp) else Modifier),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "取消",
-                                fontSize = dimens.textLg,
-                                fontWeight = LaClaveBoldWeight,
-                                color = primaryText
+                            .then(if (!isAnyConfigOpen) Modifier.imePadding() else Modifier),
+                        onCancel = onDismiss,
+                        onConfirm = {
+                            val finalCat = if (isCustomCategory) customCategoryName.trim() else selectedCategory
+                            if (title.isBlank() || finalCat.isBlank() || (account.isBlank() && password.isBlank())) {
+                                onShowAlert(s.editorMissingFieldsToast)
+                                return@DrawerBottomActionBar
+                            }
+                            val note = PassNoteDto(
+                                id = cachedEditingId ?: draftNewNoteId,
+                                title = title.trim(),
+                                category = finalCat,
+                                color = categoryColorMap[finalCat] ?: selectedColorHex,
+                                account = account.trim(),
+                                password = password,
+                                extra = extra.trim(),
+                                updatedAt = System.currentTimeMillis(),
+                                uris = cachedUris,
+                                totpUri = cachedTotpUri?.takeIf { it.isNotBlank() }
                             )
+                            onSave(note)
                         }
-                        Box(
-                            modifier = btnModifier
-                                .shadow(10.dp, RoundedCornerShape(16.dp), ambientColor = activeAccent, spotColor = activeAccent)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(activeAccent)
-                                .jellyClickable {
-                                    val finalCat = if (isCustomCategory) customCategoryName.trim() else selectedCategory
-                                    if (title.isBlank() || finalCat.isBlank() || (account.isBlank() && password.isBlank())) {
-                                        onShowAlert("请填写标题，并提供账号或密码！")
-                                        return@jellyClickable
-                                    }
-                                    val note = PassNoteDto(
-                                        id = cachedEditingId ?: System.currentTimeMillis(),
-                                        title = title.trim(),
-                                        category = finalCat,
-                                        color = categoryColorMap[finalCat] ?: selectedColorHex,
-                                        account = account.trim(),
-                                        password = password,
-                                        extra = extra.trim(),
-                                        updatedAt = System.currentTimeMillis(),
-                                        uris = cachedUris
-                                    )
-                                    onSave(note)
-                                }
-                                .then(if (fontMode != "large") Modifier.padding(vertical = 15.dp) else Modifier),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "确认保存",
-                                fontSize = dimens.textLg,
-                                fontWeight = LaClaveBoldWeight,
-                                color = onAccentColor(isDark)
-                            )
-                        }
-                    }
+                    )
                 }
             }
-            if (isAutofillConfigOpen) {
+            if (isAnyConfigOpen) {
                 // 配置抽屉展开期间彻底封锁原抽屉内部一切触控与编辑
                 Box(
                     modifier = Modifier

@@ -4,6 +4,7 @@ import com.jc.laclave.core.crypto.LockoutStateDto
 import com.jc.laclave.core.crypto.PassNoteDto
 import com.jc.laclave.core.security.AutoLockCoordinator
 import com.jc.laclave.core.security.LockoutStateMachine
+import com.jc.laclave.core.security.SecureClipboardManager
 import com.jc.laclave.data.db.VaultCryptoMapper
 import com.jc.laclave.data.parser.SmartParagraphParser
 import com.jc.laclave.data.prefs.AppPreferencesRepo
@@ -305,6 +306,26 @@ class SecurityStateMachineTest {
                 hasActiveEntries = false
             )
         )
+    }
+
+    @Test
+    fun secureClipboardManager_computesExactTotpPeriodTtlAndExpiration() {
+        // 1. 30 秒周期整点起点：剩余 30,000ms
+        assertEquals(30_000L, SecureClipboardManager.computeTotpRemainingTtlMs(30, nowMs = 90_000L))
+        // 2. 30 秒周期中途（已过 12.3 秒）：剩余 17,700ms
+        assertEquals(17_700L, SecureClipboardManager.computeTotpRemainingTtlMs(30, nowMs = 102_300L))
+        // 3. 临近周期末尾不足 1 秒：钳位保底 1,000ms
+        assertEquals(1_000L, SecureClipboardManager.computeTotpRemainingTtlMs(30, nowMs = 119_700L))
+        // 4. 60 秒周期同步
+        assertEquals(45_000L, SecureClipboardManager.computeTotpRemainingTtlMs(60, nowMs = 135_000L))
+
+        // 5. 过期判定边界（expireAtMs == 0 不触发，>= expireAtMs 准确过期）
+        val expireAt = SecureClipboardManager.computeExpireAtMs(nowMs = 1_000_000L, ttlMs = 17_700L)
+        assertEquals(1_017_700L, expireAt)
+        assertFalse(SecureClipboardManager.isExpired(0L, nowMs = 1_050_000L))
+        assertFalse(SecureClipboardManager.isExpired(expireAt, nowMs = 1_017_699L))
+        assertTrue(SecureClipboardManager.isExpired(expireAt, nowMs = 1_017_700L))
+        assertTrue(SecureClipboardManager.isExpired(expireAt, nowMs = 1_020_000L))
     }
 }
 

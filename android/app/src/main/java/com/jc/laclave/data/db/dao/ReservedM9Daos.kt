@@ -1,9 +1,12 @@
 package com.jc.laclave.data.db.dao
 
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.jc.laclave.data.db.entities.ImportedTotpEntity
 import com.jc.laclave.data.db.entities.PasskeyCredentialEntity
 import com.jc.laclave.data.db.entities.VaultEntryUriEntity
 
@@ -42,6 +45,24 @@ interface VaultEntryUriDao {
             "WHERE e.isDeleted = 0 AND u.uriType = 2"
     )
     suspend fun getActiveWebUriValues(): List<String>
+
+    /** 锁定态 TOTP 专属探测：仅检查已绑定且配置了 TOTP 的活跃条目 */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM vault_entry_uris u " +
+            "INNER JOIN vault_entries e ON u.entryId = e.id " +
+            "WHERE e.isDeleted = 0 AND e.totpEnc IS NOT NULL AND e.totpEnc != '' " +
+            "AND u.uriHash IN (:uriHashes))"
+    )
+    suspend fun existsActiveTotpByUriHashes(uriHashes: List<String>): Boolean
+
+    /** 锁定态 TOTP 兄弟子域探测：仅读取配置了 TOTP 的活跃条目 Web URI 密文列 */
+    @Query(
+        "SELECT DISTINCT u.uriValue FROM vault_entry_uris u " +
+            "INNER JOIN vault_entries e ON u.entryId = e.id " +
+            "WHERE e.isDeleted = 0 AND e.totpEnc IS NOT NULL AND e.totpEnc != '' " +
+            "AND u.uriType = 2"
+    )
+    suspend fun getActiveWebUriValuesWithTotp(): List<String>
 
     @Upsert
     suspend fun upsertUri(uri: VaultEntryUriEntity)
@@ -102,5 +123,23 @@ interface PasskeyCredentialDao {
 
     @Upsert
     suspend fun upsertCredential(credential: PasskeyCredentialEntity)
+}
+
+/**
+ * M10+ 已导入 TOTP 暂存池 DAO
+ */
+@Dao
+interface ImportedTotpDao {
+    @Query("SELECT * FROM imported_totps ORDER BY importedAt DESC, id DESC")
+    suspend fun getAll(): List<ImportedTotpEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<ImportedTotpEntity>)
+
+    @Query("DELETE FROM imported_totps WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM imported_totps")
+    suspend fun deleteAll()
 }
 

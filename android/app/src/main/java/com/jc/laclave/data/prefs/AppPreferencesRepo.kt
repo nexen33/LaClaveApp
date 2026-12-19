@@ -13,6 +13,8 @@ import com.jc.laclave.core.crypto.KeyWrapInfoDto
 import com.jc.laclave.core.crypto.LegacyPrefsSnapshot
 import com.jc.laclave.core.crypto.LockoutStateDto
 import com.jc.laclave.core.crypto.PinAuthRecordDto
+import com.jc.laclave.ui.i18n.AppLanguage
+import com.jc.laclave.ui.i18n.AppStringsRegistry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -33,7 +35,15 @@ data class AppSettings(
     val autofillAutoLearnEnabled: Boolean = true,
     val autofillInlineEnabled: Boolean = true,
     val autofillOnlyBoundEnabled: Boolean = false,
-    val autofillCompatBrowserSaveEnabled: Boolean = false
+    val autofillCompatBrowserSaveEnabled: Boolean = false,
+    val hapticEnabled: Boolean = true,
+    val totpSearchQuickExpandEnabled: Boolean = false,
+    val autofillAutoCopyTotpEnabled: Boolean = false,
+    val vaultSortMode: String = "created_asc",
+    val totpQuickOrder: List<String> = emptyList(),
+    val settingsPaletteMode: String = "classic",
+    val passwordGenConfigRaw: String = "16:1111",
+    val appLanguage: String = AppLanguage.ZH.code
 )
 
 /**
@@ -41,7 +51,8 @@ data class AppSettings(
  */
 class AppPreferencesRepo(context: Context) {
 
-    private val dataStore = context.applicationContext.laClaveDataStore
+    private val appContext = context.applicationContext
+    private val dataStore = appContext.laClaveDataStore
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -57,6 +68,14 @@ class AppPreferencesRepo(context: Context) {
         val AUTOFILL_INLINE = booleanPreferencesKey("autofill_inline")
         val AUTOFILL_ONLY_BOUND = booleanPreferencesKey("autofill_only_bound")
         val AUTOFILL_COMPAT_BROWSER_SAVE = booleanPreferencesKey("autofill_compat_browser_save")
+        val HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
+        val TOTP_SEARCH_QUICK_EXPAND = booleanPreferencesKey("totp_search_quick_expand")
+        val AUTOFILL_AUTO_COPY_TOTP = booleanPreferencesKey("autofill_auto_copy_totp")
+        val VAULT_SORT_MODE = stringPreferencesKey("vault_sort_mode")
+        val TOTP_QUICK_ORDER = stringPreferencesKey("totp_quick_order")
+        val SETTINGS_PALETTE_MODE = stringPreferencesKey("settings_palette_mode")
+        val PASSWORD_GEN_CONFIG = stringPreferencesKey("password_gen_config")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
 
         val KEY_WRAP_JSON = stringPreferencesKey("key_wrap_json")
         val PIN_AUTH_JSON = stringPreferencesKey("pin_auth_json")
@@ -80,8 +99,18 @@ class AppPreferencesRepo(context: Context) {
             autofillAutoLearnEnabled = prefs[Keys.AUTOFILL_AUTO_LEARN] ?: true,
             autofillInlineEnabled = prefs[Keys.AUTOFILL_INLINE] ?: true,
             autofillOnlyBoundEnabled = prefs[Keys.AUTOFILL_ONLY_BOUND] ?: false,
-            autofillCompatBrowserSaveEnabled = prefs[Keys.AUTOFILL_COMPAT_BROWSER_SAVE] ?: false
-        )
+            autofillCompatBrowserSaveEnabled = prefs[Keys.AUTOFILL_COMPAT_BROWSER_SAVE] ?: false,
+            hapticEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
+            totpSearchQuickExpandEnabled = prefs[Keys.TOTP_SEARCH_QUICK_EXPAND] ?: false,
+            autofillAutoCopyTotpEnabled = prefs[Keys.AUTOFILL_AUTO_COPY_TOTP] ?: false,
+            vaultSortMode = prefs[Keys.VAULT_SORT_MODE] ?: "created_asc",
+            totpQuickOrder = parseOrderList(prefs[Keys.TOTP_QUICK_ORDER]),
+            settingsPaletteMode = prefs[Keys.SETTINGS_PALETTE_MODE] ?: "classic",
+            passwordGenConfigRaw = prefs[Keys.PASSWORD_GEN_CONFIG] ?: "16:1111",
+            appLanguage = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]).code
+        ).also { loaded ->
+            AppStringsRegistry.update(appContext, loaded.appLanguage)
+        }
     }
 
     suspend fun getSettingsSnapshot(): AppSettings = settingsFlow.first()
@@ -182,9 +211,18 @@ class AppPreferencesRepo(context: Context) {
                 autofillAutoLearnEnabled = prefs[Keys.AUTOFILL_AUTO_LEARN] ?: true,
                 autofillInlineEnabled = prefs[Keys.AUTOFILL_INLINE] ?: true,
                 autofillOnlyBoundEnabled = prefs[Keys.AUTOFILL_ONLY_BOUND] ?: false,
-                autofillCompatBrowserSaveEnabled = prefs[Keys.AUTOFILL_COMPAT_BROWSER_SAVE] ?: false
+                autofillCompatBrowserSaveEnabled = prefs[Keys.AUTOFILL_COMPAT_BROWSER_SAVE] ?: false,
+                hapticEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
+                totpSearchQuickExpandEnabled = prefs[Keys.TOTP_SEARCH_QUICK_EXPAND] ?: false,
+                autofillAutoCopyTotpEnabled = prefs[Keys.AUTOFILL_AUTO_COPY_TOTP] ?: false,
+                vaultSortMode = prefs[Keys.VAULT_SORT_MODE] ?: "created_asc",
+                totpQuickOrder = parseOrderList(prefs[Keys.TOTP_QUICK_ORDER]),
+                settingsPaletteMode = prefs[Keys.SETTINGS_PALETTE_MODE] ?: "classic",
+                passwordGenConfigRaw = prefs[Keys.PASSWORD_GEN_CONFIG] ?: "16:1111",
+                appLanguage = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]).code
             )
             val updated = transform(current)
+            val normalizedLang = AppLanguage.fromCode(updated.appLanguage).code
             prefs[Keys.THEME_MODE] = updated.themeMode
             prefs[Keys.FONT_SIZE_MODE] = updated.fontSizeMode
             prefs[Keys.BIO_ENABLED] = updated.bioEnabled
@@ -198,10 +236,26 @@ class AppPreferencesRepo(context: Context) {
             prefs[Keys.AUTOFILL_INLINE] = updated.autofillInlineEnabled
             prefs[Keys.AUTOFILL_ONLY_BOUND] = updated.autofillOnlyBoundEnabled
             prefs[Keys.AUTOFILL_COMPAT_BROWSER_SAVE] = updated.autofillCompatBrowserSaveEnabled
+            prefs[Keys.HAPTIC_ENABLED] = updated.hapticEnabled
+            prefs[Keys.TOTP_SEARCH_QUICK_EXPAND] = updated.totpSearchQuickExpandEnabled
+            prefs[Keys.AUTOFILL_AUTO_COPY_TOTP] = updated.autofillAutoCopyTotpEnabled
+            prefs[Keys.VAULT_SORT_MODE] = updated.vaultSortMode
+            prefs[Keys.TOTP_QUICK_ORDER] = updated.totpQuickOrder.filter { it.isNotBlank() }.joinToString(",")
+            prefs[Keys.SETTINGS_PALETTE_MODE] = if (updated.settingsPaletteMode == "soft") "soft" else "classic"
+            prefs[Keys.PASSWORD_GEN_CONFIG] = updated.passwordGenConfigRaw.ifBlank { "16:1111" }
+            prefs[Keys.APP_LANGUAGE] = normalizedLang
+            AppStringsRegistry.update(appContext, normalizedLang)
         }
     }
 
     companion object {
+        private fun parseOrderList(raw: String?): List<String> =
+            raw.orEmpty()
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+
         fun shouldShowDefaultPinHint(
             isDefaultPin: Boolean,
             hasCompletedFirstSetup: Boolean,

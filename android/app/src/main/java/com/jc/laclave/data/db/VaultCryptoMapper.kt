@@ -3,7 +3,10 @@ package com.jc.laclave.data.db
 import com.jc.laclave.core.crypto.AesGcmCipher
 import com.jc.laclave.core.crypto.CryptoJson
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.totp.ImportedTotpDto
+import com.jc.laclave.core.totp.OtpAuthParser
 import com.jc.laclave.data.db.entities.CategoryEntity
+import com.jc.laclave.data.db.entities.ImportedTotpEntity
 import com.jc.laclave.data.db.entities.VaultEntryEntity
 import com.jc.laclave.data.db.entities.VaultEntryUriEntity
 import com.jc.laclave.data.vault.VibrantColors
@@ -41,6 +44,7 @@ object VaultCryptoMapper {
             accountEnc = encryptField(dekBytes, note.account),
             passwordEnc = note.password?.let { encryptField(dekBytes, it) },
             extraEnc = note.extra?.let { encryptField(dekBytes, it) },
+            totpEnc = note.totpUri?.takeIf { it.isNotBlank() }?.let { encryptField(dekBytes, it) },
             createdAt = createdAtFallback,
             updatedAt = note.updatedAt,
             isDeleted = false
@@ -56,7 +60,30 @@ object VaultCryptoMapper {
             account = decryptField(dekBytes, entity.accountEnc),
             password = entity.passwordEnc?.let { decryptField(dekBytes, it) },
             extra = entity.extraEnc?.let { decryptField(dekBytes, it) },
-            updatedAt = entity.updatedAt
+            updatedAt = entity.updatedAt,
+            totpUri = entity.totpEnc?.let { decryptField(dekBytes, it) }
+        )
+    }
+
+    fun toImportedTotpEntity(
+        uri: String,
+        dekBytes: ByteArray,
+        importedAt: Long = System.currentTimeMillis()
+    ): ImportedTotpEntity {
+        return ImportedTotpEntity(
+            totpUriEnc = encryptField(dekBytes, uri),
+            importedAt = importedAt
+        )
+    }
+
+    fun toImportedTotpDto(entity: ImportedTotpEntity, dekBytes: ByteArray): ImportedTotpDto? {
+        val rawUri = runCatching { decryptField(dekBytes, entity.totpUriEnc) }.getOrNull() ?: return null
+        val config = OtpAuthParser.parseOtpAuthUri(rawUri) ?: return null
+        return ImportedTotpDto(
+            id = entity.id,
+            uri = OtpAuthParser.toCanonicalUri(config),
+            config = config,
+            importedAt = entity.importedAt
         )
     }
 
@@ -114,7 +141,8 @@ object VaultCryptoMapper {
             .map {
                 it.copy(
                     category = it.category.ifBlank { "未分类" },
-                    uris = it.uris.distinct().sorted()
+                    uris = it.uris.distinct().sorted(),
+                    totpUri = it.totpUri?.takeIf { uri -> uri.isNotBlank() }
                 )
             }
             .sortedBy { it.id }

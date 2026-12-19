@@ -85,11 +85,14 @@ object AutofillSaveResolutionPolicy {
             )
         }
 
-        val existingUncategorizedColor = existingNotes.firstOrNull { it.category == "未分类" }?.color
+        val uncat = com.jc.laclave.ui.i18n.AppStringsRegistry.current.uncategorized
+        val existingUncategorizedColor = existingNotes.firstOrNull {
+            it.category == uncat || it.category == "未分类"
+        }?.color
             ?: VibrantColors.PALETTE[0]
         return AutofillSaveDecision.CreateNew(
             suggestedTitle = deriveSuggestedTitle(target, callingAppLabel),
-            suggestedCategory = "未分类",
+            suggestedCategory = uncat,
             suggestedColorHex = existingUncategorizedColor,
             initialUris = listOfNotNull(safeTargetUri)
         )

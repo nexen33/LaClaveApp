@@ -119,11 +119,12 @@ internal fun AutofillBottomPinSheet(
     val keyBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF5F5F7)
     val keyBorder = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
 
-    val title = "安全验证"
+    val s = com.jc.laclave.ui.i18n.LocalAppStrings.current
+    val title = s.pinTitleVerifyLaunch
     val subtitle = if (isLockedOut) {
-        "安全锁定中，请等待 $remainingSeconds 秒后重试"
+        s.pinSubtitleLockedOut(remainingSeconds)
     } else {
-        "请输入访问密码解锁"
+        s.pinSubtitleEnterToUnlock
     }
     val statusIcon = if (isLockedOut) Icons.Rounded.Timer else Icons.Rounded.Security
     val statusTint = if (isLockedOut) errorColor else accentBlue
@@ -195,7 +196,7 @@ internal fun AutofillBottomPinSheet(
                                         )
                                         if (!isLockedOut && showDefaultPinHint) {
                                             Text(
-                                                text = "初始密码 1234，请尽快修改！",
+                                                text = s.pinDefaultHint,
                                                 fontSize = dimens.textXs,
                                                 fontWeight = LaClaveBoldWeight,
                                                 color = adaptAccentColor(Color(0xFFFF9500), isDark)
@@ -215,7 +216,7 @@ internal fun AutofillBottomPinSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "关闭",
+                                    contentDescription = s.close,
                                     tint = mutedColor,
                                     modifier = Modifier.size(dimens.iconSm)
                                 )
@@ -331,7 +332,7 @@ internal fun AutofillBottomPinSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                                        contentDescription = "退格",
+                                        contentDescription = s.cdBackspace,
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(dimens.iconBase)
                                     )

@@ -94,6 +94,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -105,9 +106,12 @@ import com.jc.laclave.core.autofill.InstalledAppCatalog
 import com.jc.laclave.core.autofill.InstalledLauncherApp
 import com.jc.laclave.core.autofill.UriNormalizer
 import com.jc.laclave.core.autofill.VaultMatcher
+import com.jc.laclave.ui.components.DrawerBottomActionBar
+import com.jc.laclave.ui.components.LaClaveHaptics
 import com.jc.laclave.ui.components.LaClaveInputBox
 import com.jc.laclave.ui.components.LaClaveSegmentedControl
 import com.jc.laclave.ui.components.jellyClickable
+import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalFontSizeMode
@@ -148,6 +152,7 @@ fun AutofillConfigTopDrawer(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
     val dimens = LocalLaClaveDimens.current
     val fontMode = LocalFontSizeMode.current
     val zhInputTextHeight = with(density) { (dimens.textBase * 1.25f).toDp() }
@@ -240,6 +245,7 @@ fun AutofillConfigTopDrawer(
 
     LaunchedEffect(isOpen) {
         if (isOpen) {
+            LaClaveHaptics.lightImpact(view)
             shouldRender = true
             slideProgress.animateTo(
                 targetValue = 1f,
@@ -428,7 +434,7 @@ fun AutofillConfigTopDrawer(
                                 modifier = Modifier.size(titleDimens.iconBase)
                             )
                             Text(
-                                text = "配置自动填充",
+                                text = LocalAppStrings.current.autofillDrawerTitle,
                                 fontSize = titleDimens.text2xl,
                                 fontWeight = FontWeight.Black,
                                 color = if (isDark) MaterialTheme.colorScheme.onSurface else Color.Black,
@@ -523,7 +529,7 @@ fun AutofillConfigTopDrawer(
                                             )
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
-                                                contentDescription = "移除",
+                                                contentDescription = LocalAppStrings.current.cdRemove,
                                                 tint = accent,
                                                 modifier = Modifier
                                                     .size(15.dp)
@@ -537,7 +543,7 @@ fun AutofillConfigTopDrawer(
                         }
 
                         LaClaveSegmentedControl(
-                            options = listOf("已安装应用", "网址域名"),
+                            options = listOf(LocalAppStrings.current.autofillTabApps, LocalAppStrings.current.autofillTabDomains),
                             selectedIndex = activeTab,
                             activeTextColor = accent,
                             isDark = isDark,
@@ -580,7 +586,7 @@ fun AutofillConfigTopDrawer(
                                     LaClaveInputBox(
                                         value = appSearchQuery,
                                         onValueChange = { appSearchQuery = it },
-                                        placeholder = "搜索应用名称或包名...",
+                                        placeholder = LocalAppStrings.current.autofillSearchAppsPlaceholder,
                                         isDark = isDark,
                                         minHeight = Dp.Unspecified,
                                         verticalPadding = 11.dp,
@@ -614,7 +620,7 @@ fun AutofillConfigTopDrawer(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = if (!appsLoaded) "正在加载应用列表..." else "未找到匹配应用",
+                                                text = if (!appsLoaded) LocalAppStrings.current.autofillLoadingApps else LocalAppStrings.current.autofillNoMatchingApps,
                                                 fontSize = dimens.textSm,
                                                 color = muted
                                             )
@@ -635,7 +641,7 @@ fun AutofillConfigTopDrawer(
                                             if (recommendedApps.isNotEmpty()) {
                                                 item("rec_header") {
                                                     Text(
-                                                        text = "推荐结果",
+                                                        text = LocalAppStrings.current.autofillRecommended,
                                                         fontSize = dimens.textXs,
                                                         fontWeight = LaClaveBoldWeight,
                                                         color = accent,
@@ -721,13 +727,13 @@ fun AutofillConfigTopDrawer(
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Icon(Icons.Rounded.Add, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
-                                                Text("手动输入包名", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = accent)
+                                                Text(LocalAppStrings.current.autofillManualPackageLabel, fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = accent)
                                             }
                                         } else {
                                             LaClaveInputBox(
                                                 value = manualPackageInput,
                                                 onValueChange = { manualPackageInput = it },
-                                                placeholder = "如: com.example.app",
+                                                placeholder = LocalAppStrings.current.autofillManualPackagePlaceholder,
                                                 isDark = isDark,
                                                 minHeight = Dp.Unspecified,
                                                 verticalPadding = 11.dp,
@@ -748,6 +754,7 @@ fun AutofillConfigTopDrawer(
                                                                 onClick = { manualPackageInput = "" }
                                                             )
                                                         }
+                                                        val invalidPkgMsg = LocalAppStrings.current.autofillInvalidPackageToast
                                                         Box(
                                                             modifier = Modifier
                                                                 .clip(RoundedCornerShape(8.dp))
@@ -755,7 +762,7 @@ fun AutofillConfigTopDrawer(
                                                                 .jellyClickable {
                                                                     val normalized = UriNormalizer.normalizeAppPackage(manualPackageInput)
                                                                     if (normalized == null) {
-                                                                        onShowAlert("包名格式错误，请输入合法包名")
+                                                                        onShowAlert(invalidPkgMsg)
                                                                     } else {
                                                                         if (normalized !in workingUris) {
                                                                             updateWorkingUris(workingUris + normalized)
@@ -765,7 +772,7 @@ fun AutofillConfigTopDrawer(
                                                                 }
                                                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                                                         ) {
-                                                            Text("添加", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = onAccentColor(isDark))
+                                                            Text(LocalAppStrings.current.autofillAdd, fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = onAccentColor(isDark))
                                                         }
                                                     }
                                                 }
@@ -778,7 +785,7 @@ fun AutofillConfigTopDrawer(
                                     LaClaveInputBox(
                                         value = domainInput,
                                         onValueChange = { domainInput = it },
-                                        placeholder = "输入域名或网址，如 github.com",
+                                        placeholder = LocalAppStrings.current.autofillDomainPlaceholder,
                                         isDark = isDark,
                                         minHeight = Dp.Unspecified,
                                         verticalPadding = 11.dp,
@@ -799,6 +806,7 @@ fun AutofillConfigTopDrawer(
                                                         onClick = { domainInput = "" }
                                                     )
                                                 }
+                                                val invalidDomainMsg = LocalAppStrings.current.autofillInvalidDomainToast
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(8.dp))
@@ -806,7 +814,7 @@ fun AutofillConfigTopDrawer(
                                                         .jellyClickable {
                                                             val normalized = UriNormalizer.normalizeWebUri(domainInput)
                                                             if (normalized == null) {
-                                                                onShowAlert("网址格式错误或协议受限")
+                                                                onShowAlert(invalidDomainMsg)
                                                             } else {
                                                                 if (normalized.normalizedOrigin !in workingUris) {
                                                                     updateWorkingUris(workingUris + normalized.normalizedOrigin)
@@ -816,14 +824,14 @@ fun AutofillConfigTopDrawer(
                                                         }
                                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                                 ) {
-                                                    Text("添加", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = onAccentColor(isDark))
+                                                    Text(LocalAppStrings.current.autofillAdd, fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = onAccentColor(isDark))
                                                 }
                                             }
                                         }
                                     )
                                     Spacer(Modifier.height(8.dp))
                                     Text(
-                                        text = "支持粘贴完整登录链接，将自动清洗保留安全域名。",
+                                        text = LocalAppStrings.current.autofillDomainPasteHint,
                                         fontSize = dimens.textXs,
                                         color = muted
                                     )
@@ -834,54 +842,22 @@ fun AutofillConfigTopDrawer(
 
                     HorizontalDivider(color = dividerColor)
 
-                    // 底部双按钮完全对齐 PassEditorDrawer（1:1 均分、20.dp 间距、16.dp 圆角）
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 25.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp)
-                    ) {
-                        val btnModifier = if (fontMode == "large") Modifier.weight(1f).height(56.dp) else Modifier.weight(1f)
-                        Box(
-                            modifier = btnModifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(slotBg)
-                                .jellyClickable {
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                    onDismiss()
-                                }
-                                .then(if (fontMode != "large") Modifier.padding(vertical = 15.dp) else Modifier),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "取消",
-                                fontSize = dimens.textLg,
-                                fontWeight = LaClaveBoldWeight,
-                                color = if (isDark) MaterialTheme.colorScheme.onSurface else Color.Black
-                            )
+                    DrawerBottomActionBar(
+                        isDark = isDark,
+                        accentColor = accent,
+                        confirmText = LocalAppStrings.current.drawerSaveConfig,
+                        cancelBgColor = slotBg,
+                        onCancel = {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            onDismiss()
+                        },
+                        onConfirm = {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            onConfirm(workingUris)
                         }
-                        Box(
-                            modifier = btnModifier
-                                .shadow(10.dp, RoundedCornerShape(16.dp), ambientColor = accent, spotColor = accent)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(accent)
-                                .jellyClickable {
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                    onConfirm(workingUris)
-                                }
-                                .then(if (fontMode != "large") Modifier.padding(vertical = 15.dp) else Modifier),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "保存配置",
-                                fontSize = dimens.textLg,
-                                fontWeight = LaClaveBoldWeight,
-                                color = onAccentColor(isDark)
-                            )
-                        }
-                    }
+                    )
                 }
             }
         }
@@ -904,7 +880,7 @@ private fun TopDrawerClearButton(
     ) {
         Icon(
             imageVector = Icons.Rounded.Close,
-            contentDescription = "清空",
+            contentDescription = LocalAppStrings.current.cdClear,
             tint = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93),
             modifier = Modifier.size(13.dp)
         )
@@ -1020,7 +996,7 @@ private fun TopDrawerAppRow(
         if (bound) {
             Icon(
                 imageVector = Icons.Rounded.Check,
-                contentDescription = "已选择",
+                contentDescription = LocalAppStrings.current.cdSelected,
                 tint = accent,
                 modifier = Modifier.size(18.dp)
             )

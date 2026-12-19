@@ -32,7 +32,7 @@ object AesGcmCipher {
 
     private val secureRandom = SecureRandom()
 
-    fun encrypt(dekBytes: ByteArray, plaintext: String): EncryptedPayload {
+    fun encrypt(dekBytes: ByteArray, plaintext: String, aad: ByteArray? = null): EncryptedPayload {
         require(dekBytes.size == 32) { "DEK 必须为 32 字节 (256-bit)" }
         val iv = ByteArray(GCM_IV_LENGTH_BYTES)
         secureRandom.nextBytes(iv)
@@ -40,6 +40,9 @@ object AesGcmCipher {
         val keySpec = SecretKeySpec(dekBytes, "AES")
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+        if (aad != null && aad.isNotEmpty()) {
+            cipher.updateAAD(aad)
+        }
 
         val plaintextBytes = plaintext.toByteArray(Charsets.UTF_8)
         return try {
@@ -54,7 +57,12 @@ object AesGcmCipher {
         }
     }
 
-    fun decrypt(dekBytes: ByteArray, ciphertextBase64: String, ivBase64: String): String {
+    fun decrypt(
+        dekBytes: ByteArray,
+        ciphertextBase64: String,
+        ivBase64: String,
+        aad: ByteArray? = null
+    ): String {
         require(dekBytes.size == 32) { "DEK 必须为 32 字节 (256-bit)" }
         val ciphertextBytes = Base64.decode(ciphertextBase64.trim())
         val ivBytes = Base64.decode(ivBase64.trim())
@@ -62,6 +70,9 @@ object AesGcmCipher {
         val keySpec = SecretKeySpec(dekBytes, "AES")
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_LENGTH_BITS, ivBytes))
+        if (aad != null && aad.isNotEmpty()) {
+            cipher.updateAAD(aad)
+        }
 
         val plainBytes = cipher.doFinal(ciphertextBytes)
         return try {

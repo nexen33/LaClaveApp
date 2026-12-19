@@ -62,6 +62,7 @@ import com.jc.laclave.R
 import com.jc.laclave.core.security.BiometricAuthHelper
 import com.jc.laclave.core.security.BiometricHardwareType
 import com.jc.laclave.ui.components.jellyClickable
+import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.PacificoFontFamily
@@ -111,6 +112,7 @@ fun AuthSplashScreen(
     onOpenPinKeypad: () -> Unit
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     val hardwareType = remember(context) { BiometricAuthHelper.resolveHardwareType(context) }
     var showPrompt by remember(skipAnimation) { mutableStateOf(skipAnimation) }
     val bgAlpha = remember(skipAnimation) { Animatable(if (skipAnimation) 1f else 0f) }
@@ -150,7 +152,7 @@ fun AuthSplashScreen(
             val topPadding = maxHeight * 0.12f
 
             Image(
-                painter = painterResource(id = R.drawable.laclave_bgr2),
+                painter = painterResource(id = R.drawable.laclave_bgr2_q95),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -220,9 +222,9 @@ fun AuthSplashScreen(
                     )
                     Spacer(modifier = Modifier.height(30.dp))
                     val promptLabel = when (hardwareType) {
-                        BiometricHardwareType.FINGERPRINT -> "请点击屏幕 验证指纹或密码"
-                        BiometricHardwareType.FACE -> "请点击屏幕 验证面容或密码"
-                        BiometricHardwareType.NONE -> "请点击屏幕 输入密码解锁"
+                        BiometricHardwareType.FINGERPRINT -> s.splashTapFingerprintOrPin
+                        BiometricHardwareType.FACE -> s.splashTapFaceOrPin
+                        BiometricHardwareType.NONE -> s.splashTapPinUnlock
                     }
                     Text(
                         text = promptLabel,
@@ -240,7 +242,7 @@ fun AuthSplashScreen(
                         if (hardwareType != BiometricHardwareType.NONE) {
                             ShadowedSplashIcon(
                                 imageVector = if (hardwareType == BiometricHardwareType.FACE) FaceIdIcon else Icons.Rounded.Fingerprint,
-                                contentDescription = if (hardwareType == BiometricHardwareType.FACE) "面容识别验证" else "指纹识别验证",
+                                contentDescription = if (hardwareType == BiometricHardwareType.FACE) s.cdFaceAuth else s.cdFingerprintAuth,
                                 modifier = Modifier
                                     .size(46.dp)
                                     .jellyClickable(enabled = !disableTrigger) { onTriggerBiometric() }
@@ -255,7 +257,7 @@ fun AuthSplashScreen(
                         }
                         ShadowedSplashIcon(
                             imageVector = Icons.Rounded.Dialpad,
-                            contentDescription = "数字密码验证",
+                            contentDescription = s.cdPinAuth,
                             modifier = Modifier
                                 .size(46.dp)
                                 .jellyClickable(enabled = !disableTrigger) { onOpenPinKeypad() }

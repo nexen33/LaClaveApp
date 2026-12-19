@@ -202,21 +202,135 @@ class CryptoCompatContractTest {
         )
         val jsonNoUri = CryptoJson.compact.encodeToString(legacyLike)
         assertFalse(jsonNoUri.contains("\"uris\""))
+        assertFalse(jsonNoUri.contains("\"totpUri\""))
 
-        val withUris = listOf(
-            legacyLike.copy(uris = listOf("https://bank.com", "androidapp://com.bank.app"))
+        val withUrisAndTotp = listOf(
+            legacyLike.copy(
+                uris = listOf("https://bank.com", "androidapp://com.bank.app"),
+                totpUri = "otpauth://totp/Bank:user?secret=JBSWY3DPEHPK3PXP&issuer=Bank"
+            )
         )
-        val exported = BackupCryptoService.exportModernBackup(withUris, "backup-pwd-2026".toCharArray())
+        val exported = BackupCryptoService.exportModernBackup(withUrisAndTotp, "backup-pwd-2026".toCharArray())
         val imported = BackupCryptoService.importBackupSmart(exported, "backup-pwd-2026".toCharArray())
-        assertEquals(withUris, imported.notes)
+        assertEquals(withUrisAndTotp, imported.notes)
 
         val reordered = listOf(
-            legacyLike.copy(uris = listOf("androidapp://com.bank.app", "https://bank.com", "https://bank.com"))
+            legacyLike.copy(
+                uris = listOf("androidapp://com.bank.app", "https://bank.com", "https://bank.com"),
+                totpUri = "otpauth://totp/Bank:user?secret=JBSWY3DPEHPK3PXP&issuer=Bank"
+            )
         )
         assertEquals(
-            VaultCryptoMapper.computeCanonicalNotesSha256(withUris),
+            VaultCryptoMapper.computeCanonicalNotesSha256(withUrisAndTotp),
             VaultCryptoMapper.computeCanonicalNotesSha256(reordered)
         )
+    }
+
+    @Test
+    fun backupV2_totpPoolVault_roundtrip_ivUnique_aadMixAndMatchRejected_andLegacyForwardCompat() {
+        val noteA = PassNoteDto(
+            id = 5001L,
+            title = "GitHub",
+            category = "开发",
+            color = "#007AFF",
+            account = "dev@gh.io",
+            password = "pwdA",
+            uris = listOf("https://github.com"),
+            totpUri = "otpauth://totp/GitHub:dev@gh.io?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
+        )
+        val poolUris = listOf(
+            "otpauth://totp/Cloudflare:ops@cf.dev?secret=GEZDGNBVGY3TQOJQ&issuer=Cloudflare&algorithm=SHA1&digits=6&period=30"
+        )
+        val quickOrder = listOf("order_key_1", "order_key_2")
+        val pwd = "pool-backup-secret".toCharArray()
+
+        val exportedA = BackupCryptoService.exportModernBackup(
+            notes = listOf(noteA),
+            password = pwd,
+            options = com.jc.laclave.core.crypto.BackupExportOptions(
+                includeAutofill = true,
+                totpScope = com.jc.laclave.core.crypto.BackupTotpExportScope.ALL
+            ),
+            poolTotpUris = poolUris,
+            quickTotpOrderKeys = quickOrder
+        )
+        val pkgA = CryptoJson.compact.decodeFromString<com.jc.laclave.core.crypto.BackupV2PackageDto>(exportedA)
+        assertTrue(pkgA.totpPoolVault != null)
+        assertFalse(pkgA.totpPoolVault!!.crypto.iv == pkgA.crypto.iv)
+
+        // 1. 正常完整往返恢复（账号 + 未绑定池 + 快捷排序）
+        val restored = BackupCryptoService.importBackupSmart(exportedA, pwd)
+        assertEquals(2, restored.version)
+        assertEquals(listOf(noteA), restored.notes)
+        assertEquals(poolUris, restored.poolTotpUris)
+        assertEquals(quickOrder, restored.quickTotpOrderKeys)
+
+        // 2. 跨备份移植 Mix-and-Match 攻击必须因 AAD 不匹配而被拒绝
+        val exportedB = BackupCryptoService.exportModernBackup(
+            notes = listOf(noteA.copy(password = "pwdB")),
+            password = pwd
+        )
+        val pkgB = CryptoJson.compact.decodeFromString<com.jc.laclave.core.crypto.BackupV2PackageDto>(exportedB)
+        val graftedJson = CryptoJson.pretty.encodeToString(pkgB.copy(totpPoolVault = pkgA.totpPoolVault))
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupCryptoService.importBackupSmart(graftedJson, pwd)
+        }
+
+        // 3. 向前兼容证明：即使旧版忽略 totpPoolVault，主 ciphertext 依然是纯 List<PassNoteDto>
+        val legacyPkgOnly = CryptoJson.pretty.encodeToString(pkgA.copy(totpPoolVault = null))
+        val legacyRestored = BackupCryptoService.importBackupSmart(legacyPkgOnly, pwd)
+        assertEquals(listOf(noteA), legacyRestored.notes)
+        assertTrue(legacyRestored.poolTotpUris.isEmpty())
+    }
+
+    @Test
+    fun backupV2_exportOptions_filtersAutofillAndTotpScopesAccurately() {
+        val sample = listOf(
+            PassNoteDto(
+                id = 6001L,
+                title = "Portal",
+                category = "办公",
+                color = "#5856D6",
+                account = "u@corp.io",
+                password = "secret",
+                uris = listOf("https://corp.io"),
+                totpUri = "otpauth://totp/Portal:u@corp.io?secret=JBSWY3DPEHPK3PXP&issuer=Portal"
+            )
+        )
+        val poolUris = listOf("otpauth://totp/Solo:me?secret=GEZDGNBVGY3TQOJQ&issuer=Solo")
+        val pwd = "opt-pwd".toCharArray()
+
+        // 1. 不携带自动填充 + 不携带 TOTP
+        val noneJson = BackupCryptoService.exportModernBackup(
+            notes = sample,
+            password = pwd,
+            options = com.jc.laclave.core.crypto.BackupExportOptions(
+                includeAutofill = false,
+                totpScope = com.jc.laclave.core.crypto.BackupTotpExportScope.NONE
+            ),
+            poolTotpUris = poolUris
+        )
+        assertFalse(noneJson.contains("\"totpPoolVault\""))
+        val noneRes = BackupCryptoService.importBackupSmart(noneJson, pwd)
+        assertTrue(noneRes.notes[0].uris.isEmpty())
+        assertEquals(null, noneRes.notes[0].totpUri)
+        assertTrue(noneRes.poolTotpUris.isEmpty())
+
+        // 2. 携带自动填充 + 仅绑定账号的 TOTP
+        val boundJson = BackupCryptoService.exportModernBackup(
+            notes = sample,
+            password = pwd,
+            options = com.jc.laclave.core.crypto.BackupExportOptions(
+                includeAutofill = true,
+                totpScope = com.jc.laclave.core.crypto.BackupTotpExportScope.BOUND_ONLY
+            ),
+            poolTotpUris = poolUris
+        )
+        assertFalse(boundJson.contains("\"totpPoolVault\""))
+        val boundRes = BackupCryptoService.importBackupSmart(boundJson, pwd)
+        assertEquals(listOf("https://corp.io"), boundRes.notes[0].uris)
+        assertEquals(sample[0].totpUri, boundRes.notes[0].totpUri)
+        assertTrue(boundRes.poolTotpUris.isEmpty())
     }
 }
 

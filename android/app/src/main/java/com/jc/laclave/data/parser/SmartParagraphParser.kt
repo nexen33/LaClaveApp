@@ -63,7 +63,7 @@ object SmartParagraphParser {
                         PassNoteDto(
                             id = baseTimestampMs + idx,
                             title = title,
-                            category = "未分类",
+                            category = com.jc.laclave.ui.i18n.AppStringsRegistry.current.uncategorized,
                             color = finalColor,
                             account = account,
                             password = password,

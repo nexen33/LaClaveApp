@@ -7,12 +7,22 @@ import android.os.Build
 import android.provider.Settings
 import android.view.autofill.AutofillManager
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,22 +45,32 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.AssignmentReturned
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dialpad
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoveToInbox
+import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.PlaylistRemove
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Web
@@ -59,21 +80,31 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -81,15 +112,29 @@ import com.jc.laclave.core.security.BiometricAuthHelper
 import com.jc.laclave.core.security.BiometricHardwareType
 import com.jc.laclave.data.prefs.AppSettings
 import com.jc.laclave.ui.auth.FaceIdIcon
+import com.jc.laclave.ui.components.AutoCopyIcon
+import com.jc.laclave.ui.components.GitHubMarkIcon
 import com.jc.laclave.ui.components.LaClaveConfirmDialog
 import com.jc.laclave.ui.components.LaClaveSegmentedControl
 import com.jc.laclave.ui.components.LaClaveSwitch
+import com.jc.laclave.ui.components.OpenFormatExportIcon
+import com.jc.laclave.ui.components.SettingsPaletteIcon
+import com.jc.laclave.ui.components.ThirdPartyImportIcon
+import com.jc.laclave.ui.components.TotpBadgeIcon
 import com.jc.laclave.ui.components.jellyClickable
+import com.jc.laclave.ui.i18n.AppLanguage
+import com.jc.laclave.ui.i18n.LocalAppStrings
+import com.jc.laclave.ui.state.AlertSeverity
+import com.jc.laclave.ui.i18n.langTextFade
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
 import com.jc.laclave.ui.theme.PacificoFontFamily
 import com.jc.laclave.ui.theme.adaptAccentColor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val SETTINGS_OFFICIAL_RELEASES_URL = "https://github.com/nexen33/LaClaveApp/releases"
 
 @Composable
 fun SettingsScreen(
@@ -99,24 +144,28 @@ fun SettingsScreen(
     onRequestDisableBio: () -> Unit,
     onOpenExport: () -> Unit,
     onOpenImport: () -> Unit,
+    onOpenOpenFormatExport: () -> Unit = {},
+    onOpenThirdPartyImport: () -> Unit = {},
     onOpenSmartConvert: () -> Unit,
+    onOpenTotpExport: () -> Unit = {},
+    onOpenTotpImport: () -> Unit = {},
+    onOpenTotpManagement: () -> Unit = {},
     onRequestChangePinStandard: (Int) -> Unit,
     onRequestChangePin: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenAutofillGuide: () -> Unit = {},
     onBeforeExternalJump: () -> Unit,
-    onShowAlert: (String, Boolean) -> Unit
+    onShowAlert: (String, Boolean, AlertSeverity) -> Unit
 ) {
     val isDark = settings.themeMode == "dark"
     val dimens = LocalLaClaveDimens.current
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     val bioHardware = remember(context) { BiometricAuthHelper.resolveHardwareType(context) }
     val hasBioHardware = bioHardware != BiometricHardwareType.NONE
     val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
-    val fontSizeIconTint = adaptAccentColor(Color(0xFFFF3B30), isDark)
-    val reassignTint = adaptAccentColor(Color(0xFF4DB6AC), isDark)
-    val autofillServiceTint = adaptAccentColor(Color(0xFF007AFF), isDark)
-    val pinStandardTint = adaptAccentColor(Color(0xFFFF9500), isDark)
+    val neutralIconColor = settingsNeutralIconColor(isDark)
+    val paletteMode = settings.settingsPaletteMode
 
     Column(
         modifier = Modifier
@@ -139,52 +188,121 @@ fun SettingsScreen(
                     modifier = Modifier.padding(end = 10.dp)
                 )
                 Text(
-                    text = "密码本设置",
+                    text = s.settingsHeaderSuffix,
                     fontSize = exemptDimens.text3xl,
                     fontWeight = LaClaveBoldWeight,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    modifier = Modifier.langTextFade()
                 )
             }
         }
 
-        SettingsGroup(title = "外观偏好", isDark = isDark) {
+        SettingsGroup(title = s.settingsGroupGlobalPrefs, groupId = SettingsGroupId.GLOBAL_PREFS, paletteMode = paletteMode, isDark = isDark) {
+            val groupAccent = LocalSettingsGroupColors.current.accent
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.TextFields,
                         contentDescription = null,
-                        tint = fontSizeIconTint,
+                        tint = neutralIconColor,
                         modifier = Modifier.size(dimens.iconBase)
                     )
                     Spacer(Modifier.width(15.dp))
-                    Text("字号调整", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+                    Text(
+                        text = s.settingsFontSize,
+                        fontSize = dimens.textBase,
+                        fontWeight = LaClaveBoldWeight,
+                        maxLines = 1,
+                        modifier = Modifier.langTextFade()
+                    )
                 }
                 ExemptLargeOnlyFontScale {
                     val exemptDimens = LocalLaClaveDimens.current
                     val keys = listOf("small", "standard", "large")
                     LaClaveSegmentedControl(
-                        options = listOf("缩小", "标准", "放大"),
+                        options = listOf(s.settingsFontSmall, s.settingsFontStandard, s.settingsFontLarge),
                         selectedIndex = keys.indexOf(settings.fontSizeMode).let { if (it >= 0) it else 1 },
-                        activeTextColor = fontSizeIconTint,
+                        activeTextColor = groupAccent,
                         isDark = isDark,
                         onSelect = { idx -> onUpdateSettings { it.copy(fontSizeMode = keys[idx]) } },
                         modifier = Modifier.width(175.dp),
                         height = 33.dp,
                         cornerRadius = 10.dp,
                         innerPadding = 3.dp,
-                        fontSize = exemptDimens.textSm
+                        fontSize = exemptDimens.textSm,
+                        preAdaptedColor = true
+                    )
+                }
+            }
+            SettingsDivider(isDark)
+            // 语言选择下拉行：与上下滑块同高同质感，复用纯垂直 Popup 展开/收起动效
+            LanguageDropdownRow(
+                title = s.settingsLanguage,
+                currentLanguageCode = settings.appLanguage,
+                neutralIconColor = neutralIconColor,
+                groupAccent = groupAccent,
+                isDark = isDark,
+                onSelectLanguage = { lang ->
+                    if (lang.code != settings.appLanguage) {
+                        onUpdateSettings { it.copy(appLanguage = lang.code) }
+                    }
+                }
+            )
+            SettingsDivider(isDark)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = SettingsPaletteIcon,
+                        contentDescription = null,
+                        tint = neutralIconColor,
+                        modifier = Modifier.size(dimens.iconBase)
+                    )
+                    Spacer(Modifier.width(15.dp))
+                    Text(
+                        text = s.settingsPalette,
+                        fontSize = dimens.textBase,
+                        fontWeight = LaClaveBoldWeight,
+                        maxLines = 1,
+                        modifier = Modifier.langTextFade()
+                    )
+                }
+                ExemptLargeOnlyFontScale {
+                    val exemptDimens = LocalLaClaveDimens.current
+                    val modes = listOf("classic", "soft")
+                    LaClaveSegmentedControl(
+                        options = listOf(s.settingsPaletteClassic, s.settingsPaletteSoft),
+                        selectedIndex = if (paletteMode == "soft") 1 else 0,
+                        activeTextColor = groupAccent,
+                        isDark = isDark,
+                        onSelect = { idx -> onUpdateSettings { it.copy(settingsPaletteMode = modes[idx]) } },
+                        modifier = Modifier.width(116.dp),
+                        height = 33.dp,
+                        cornerRadius = 10.dp,
+                        innerPadding = 3.dp,
+                        fontSize = exemptDimens.textSm,
+                        preAdaptedColor = true
                     )
                 }
             }
             SettingsDivider(isDark)
             SettingSwitchRow(
                 icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                iconTint = Color(0xFFFFCC00),
-                title = "深色模式",
+                title = s.settingsDarkMode,
                 checked = isDark,
                 isDark = isDark,
                 verticalPadding = 18.dp,
@@ -192,16 +310,27 @@ fun SettingsScreen(
                     onUpdateSettings { it.copy(themeMode = if (checked) "dark" else "light") }
                 }
             )
+            SettingsDivider(isDark)
+            SettingSwitchRow(
+                icon = Icons.Rounded.Vibration,
+                title = s.settingsHaptics,
+                checked = settings.hapticEnabled,
+                isDark = isDark,
+                verticalPadding = 18.dp,
+                onCheckedChange = { enabled ->
+                    onUpdateSettings { it.copy(hapticEnabled = enabled) }
+                }
+            )
         }
 
         Spacer(Modifier.height(20.dp))
 
-        SettingsGroup(title = "快捷修改", isDark = isDark) {
+        SettingsGroup(title = s.settingsGroupQuickEdit, groupId = SettingsGroupId.QUICK_EDIT, paletteMode = paletteMode, isDark = isDark) {
+            val groupAccent = LocalSettingsGroupColors.current.accent
             SettingSwitchRow(
                 icon = Icons.Rounded.Bolt,
-                iconTint = Color(0xFF4CD964),
-                title = "敏捷修改分类",
-                subtitle = "点击仓库卡片分类标签快速换组",
+                title = s.settingsFastCatEdit,
+                subtitle = s.settingsFastCatEditSub,
                 checked = settings.fastCatEditEnabled,
                 isDark = isDark,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(fastCatEditEnabled = v) } }
@@ -212,17 +341,17 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Palette,
                         contentDescription = null,
-                        tint = reassignTint,
+                        tint = neutralIconColor,
                         modifier = Modifier.size(dimens.iconBase)
                     )
                     Spacer(Modifier.width(15.dp))
-                    Column {
-                        Text("分类颜色随机重分配", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
-                        Text("为已有分类重新分配颜色", fontSize = dimens.textXs, color = mutedColor)
+                    Column(modifier = Modifier.langTextFade()) {
+                        Text(s.settingsReassignColors, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+                        Text(s.settingsReassignColorsSub, fontSize = dimens.textXs, color = mutedColor)
                     }
                 }
                 Box(
@@ -234,10 +363,11 @@ fun SettingsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "执行",
+                        text = s.execute,
                         fontSize = dimens.textSm,
                         fontWeight = LaClaveBoldWeight,
-                        color = reassignTint
+                        color = groupAccent,
+                        modifier = Modifier.langTextFade()
                     )
                 }
             }
@@ -245,12 +375,22 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(20.dp))
 
+        val autofillManager = remember(context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.getSystemService(AutofillManager::class.java)
+            } else null
+        }
+        var isAutofillServiceEnabled by remember {
+            mutableStateOf(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    runCatching { autofillManager?.hasEnabledAutofillServices() == true }.getOrDefault(false)
+                } else false
+            )
+        }
+        val serviceRequiredHint = { onShowAlert(s.settingsAutofillEnableFirstToast, false, AlertSeverity.INFO) }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val lifecycleOwner = LocalLifecycleOwner.current
-            val autofillManager = remember(context) { context.getSystemService(AutofillManager::class.java) }
-            var isAutofillServiceEnabled by remember {
-                mutableStateOf(runCatching { autofillManager?.hasEnabledAutofillServices() == true }.getOrDefault(false))
-            }
             var pendingDisableVerification by remember { mutableStateOf(false) }
             DisposableEffect(lifecycleOwner, autofillManager) {
                 val observer = LifecycleEventObserver { _, event ->
@@ -262,7 +402,7 @@ fun SettingsScreen(
                         if (pendingDisableVerification) {
                             pendingDisableVerification = false
                             if (actual) {
-                                onShowAlert("未成功关闭自动填充，请重试", false)
+                                onShowAlert(s.settingsAutofillDisableFailToast, false, AlertSeverity.ERROR)
                             }
                         }
                     }
@@ -272,22 +412,25 @@ fun SettingsScreen(
             }
 
             val supportsInline = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-            val serviceRequiredHint = { onShowAlert("请先启用系统自动填充服务", false) }
 
             SettingsGroup(
-                title = "自动填充",
+                title = s.settingsGroupAutofill,
+                groupId = SettingsGroupId.AUTOFILL,
+                paletteMode = paletteMode,
                 isDark = isDark,
                 headerTrailing = {
+                    val headerTint = LocalSettingsGroupColors.current.headerTitle
                     Icon(
                         imageVector = Icons.Outlined.Info,
-                        contentDescription = "自动填充功能介绍",
-                        tint = mutedColor,
+                        contentDescription = s.cdAutofillGuide,
+                        tint = headerTint,
                         modifier = Modifier
                             .size(18.dp)
                             .jellyClickable(onClick = onOpenAutofillGuide)
                     )
                 }
             ) {
+                val groupAccent = LocalSettingsGroupColors.current.accent
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 15.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -300,12 +443,12 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Password,
                             contentDescription = null,
-                            tint = autofillServiceTint,
+                            tint = neutralIconColor,
                             modifier = Modifier.size(dimens.iconBase)
                         )
                         Spacer(Modifier.width(15.dp))
-                        Column {
-                            Text("系统自动填充服务", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+                        Column(modifier = Modifier.langTextFade()) {
+                            Text(s.settingsAutofillService, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
                             AnimatedContent(
                                 targetState = isAutofillServiceEnabled,
                                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
@@ -313,9 +456,9 @@ fun SettingsScreen(
                             ) { enabled ->
                                 Text(
                                     text = if (enabled) {
-                                        "浏览器使用可能需要单独设置"
+                                        s.settingsAutofillServiceSubEnabled
                                     } else {
-                                        "在应用与浏览器中填充账号信息"
+                                        s.settingsAutofillServiceSubDisabled
                                     },
                                     fontSize = dimens.textXs,
                                     color = mutedColor
@@ -326,8 +469,9 @@ fun SettingsScreen(
 
                     LaClaveSwitch(
                         checked = isAutofillServiceEnabled,
-                        activeColor = autofillServiceTint,
+                        activeColor = groupAccent,
                         isDark = isDark,
+                        preAdaptedColor = true,
                         onCheckedChange = { wantEnable ->
                             if (wantEnable) {
                                 pendingDisableVerification = false
@@ -337,7 +481,7 @@ fun SettingsScreen(
                                         .setData(Uri.parse("package:${context.packageName}"))
                                     context.startActivity(intent)
                                 } catch (_: ActivityNotFoundException) {
-                                    onShowAlert("请前往系统设置手动开启自动填充服务", false)
+                                    onShowAlert(s.settingsAutofillOpenSettingsFailToast, false, AlertSeverity.ERROR)
                                 }
                             } else {
                                 // 优先尝试 API 26+ 原生自降权关闭，若被 OEM 系统拦截再回退跳转设置页核验
@@ -357,7 +501,7 @@ fun SettingsScreen(
                                         context.startActivity(intent)
                                     } catch (_: ActivityNotFoundException) {
                                         pendingDisableVerification = false
-                                        onShowAlert("未成功关闭自动填充，请重试", false)
+                                        onShowAlert(s.settingsAutofillDisableFailToast, false, AlertSeverity.ERROR)
                                     }
                                 }
                             }
@@ -368,16 +512,15 @@ fun SettingsScreen(
                 val inlineEnabled = isAutofillServiceEnabled && supportsInline && settings.autofillInlineEnabled
                 SettingSwitchRow(
                     icon = if (inlineEnabled) Icons.Rounded.Keyboard else Icons.Rounded.ChatBubble,
-                    iconTint = Color(0xFF5856D6),
                     iconScaleY = if (inlineEnabled) 1f else -1f,
-                    title = "键盘栏显示填充",
-                    subtitle = "关闭则在输入框下方弹出",
+                    title = s.settingsAutofillInline,
+                    subtitle = s.settingsAutofillInlineSub,
                     checked = if (supportsInline) settings.autofillInlineEnabled else false,
                     isDark = isDark,
                     enabled = isAutofillServiceEnabled && supportsInline,
                     onDisabledClick = {
                         if (!supportsInline) {
-                            onShowAlert("当前系统版本过旧，无法启用", false)
+                            onShowAlert(s.settingsAutofillNotSupportedToast, false, AlertSeverity.ERROR)
                         } else {
                             serviceRequiredHint()
                         }
@@ -387,9 +530,8 @@ fun SettingsScreen(
                 SettingsDivider(isDark)
                 SettingSwitchRow(
                     icon = Icons.Rounded.VerifiedUser,
-                    iconTint = Color(0xFF7986CB),
-                    title = "仅在已关联项显示填充",
-                    subtitle = "开启后在未关联项处保持静默",
+                    title = s.settingsAutofillOnlyBound,
+                    subtitle = s.settingsAutofillOnlyBoundSub,
                     checked = settings.autofillOnlyBoundEnabled,
                     isDark = isDark,
                     enabled = isAutofillServiceEnabled,
@@ -399,9 +541,8 @@ fun SettingsScreen(
                 SettingsDivider(isDark)
                 SettingSwitchRow(
                     icon = Icons.Rounded.Link,
-                    iconTint = Color(0xFF9575CD),
-                    title = "自动记忆手选关联",
-                    subtitle = "选择填充后自动绑定应用或网址",
+                    title = s.settingsAutofillAutoLearn,
+                    subtitle = s.settingsAutofillAutoLearnSub,
                     checked = settings.autofillAutoLearnEnabled,
                     isDark = isDark,
                     enabled = isAutofillServiceEnabled,
@@ -411,9 +552,8 @@ fun SettingsScreen(
                 SettingsDivider(isDark)
                 SettingSwitchRow(
                     icon = Icons.Rounded.Save,
-                    iconTint = Color(0xFFAF52DE),
-                    title = "登录时提示保存/更新密码",
-                    subtitle = "由系统原生保存弹窗提示导入",
+                    title = s.settingsAutofillSavePrompt,
+                    subtitle = s.settingsAutofillSavePromptSub,
                     checked = settings.autofillSavePromptEnabled,
                     isDark = isDark,
                     enabled = isAutofillServiceEnabled,
@@ -423,13 +563,9 @@ fun SettingsScreen(
                 SettingsDivider(isDark)
                 SettingSwitchRow(
                     icon = Icons.Rounded.Web,
-                    iconTint = Color(0xFFBA68C8),
-                    title = "非 Chrome 浏览器保存兼容",
-                    subtitle = if (settings.autofillCompatBrowserSaveEnabled) {
-                        "登录填充为密文时需忽略更新提示"
-                    } else {
-                        "开启后第三方浏览器可提示保存"
-                    },
+                    title = if (settings.fontSizeMode == "large") s.settingsAutofillCompatBrowserLarge else s.settingsAutofillCompatBrowser,
+                    animateTitle = true,
+                    subtitle = s.settingsAutofillCompatBrowserSub,
                     animateSubtitle = true,
                     checked = settings.autofillCompatBrowserSaveEnabled,
                     isDark = isDark,
@@ -438,7 +574,7 @@ fun SettingsScreen(
                         if (!isAutofillServiceEnabled) {
                             serviceRequiredHint()
                         } else {
-                            onShowAlert("请先启用登录时提示保存/更新密码", false)
+                            onShowAlert(s.settingsAutofillEnableFirstToast, false, AlertSeverity.INFO)
                         }
                     },
                     onCheckedChange = { v -> onUpdateSettings { it.copy(autofillCompatBrowserSaveEnabled = v) } }
@@ -448,16 +584,69 @@ fun SettingsScreen(
             Spacer(Modifier.height(20.dp))
         }
 
-        SettingsGroup(title = "访问安全", isDark = isDark) {
+        SettingsGroup(title = s.settingsGroupTotp, groupId = SettingsGroupId.TOTP, paletteMode = paletteMode, isDark = isDark) {
+            SettingSwitchRow(
+                icon = TotpBadgeIcon,
+                title = s.settingsTotpQuickExpand,
+                subtitle = null,
+                checked = settings.totpSearchQuickExpandEnabled,
+                isDark = isDark,
+                verticalPadding = 18.dp,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(totpSearchQuickExpandEnabled = v) } }
+            )
+            SettingsDivider(isDark)
+            SettingSwitchRow(
+                icon = AutoCopyIcon,
+                title = s.settingsTotpAutoCopy,
+                subtitle = s.settingsTotpAutoCopySub,
+                checked = settings.autofillAutoCopyTotpEnabled,
+                isDark = isDark,
+                enabled = isAutofillServiceEnabled,
+                onDisabledClick = serviceRequiredHint,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(autofillAutoCopyTotpEnabled = v) } }
+            )
+            SettingsDivider(isDark)
+            SettingActionRow(
+                icon = Icons.Rounded.PlaylistRemove,
+                title = s.settingsTotpManage,
+                subtitle = s.settingsTotpManageSub,
+                isDark = isDark,
+                onClick = onOpenTotpManagement
+            )
+            SettingsDivider(isDark)
+            SettingActionRow(
+                icon = Icons.Rounded.FileUpload,
+                title = s.settingsTotpExport,
+                subtitle = s.settingsTotpExportSub,
+                isDark = isDark,
+                onClick = onOpenTotpExport
+            )
+            SettingsDivider(isDark)
+            SettingActionRow(
+                icon = Icons.Rounded.FileDownload,
+                title = s.settingsTotpImport,
+                subtitle = s.settingsTotpImportSub,
+                isDark = isDark,
+                onClick = onOpenTotpImport
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        SettingsGroup(title = s.settingsGroupSecurity, groupId = SettingsGroupId.ACCESS_SECURITY, paletteMode = paletteMode, isDark = isDark) {
+            val groupAccent = LocalSettingsGroupColors.current.accent
             SettingSwitchRow(
                 icon = if (bioHardware == BiometricHardwareType.FACE) FaceIdIcon else Icons.Rounded.Fingerprint,
-                iconTint = Color(0xFFFF3B30),
-                title = "生物识别解锁",
-                subtitle = "关闭则强制使用密码",
+                title = s.settingsBioUnlock,
+                subtitle = when (bioHardware) {
+                    BiometricHardwareType.FACE -> s.settingsBioFaceSub
+                    BiometricHardwareType.FINGERPRINT -> s.settingsBioFingerprintSub
+                    BiometricHardwareType.NONE -> s.settingsBioNoHardwareSub
+                },
                 checked = if (hasBioHardware) settings.bioEnabled else false,
                 isDark = isDark,
                 enabled = hasBioHardware,
-                onDisabledClick = { onShowAlert("未检测到生物识别硬件", false) },
+                onDisabledClick = { onShowAlert(s.settingsBioNoHardwareToast, false, AlertSeverity.ERROR) },
                 onCheckedChange = { enable ->
                     if (!enable) onRequestDisableBio()
                     else onUpdateSettings { it.copy(bioEnabled = true) }
@@ -469,44 +658,44 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Dialpad,
                         contentDescription = null,
-                        tint = pinStandardTint,
+                        tint = neutralIconColor,
                         modifier = Modifier.size(dimens.iconBase)
                     )
                     Spacer(Modifier.width(15.dp))
-                    Column {
-                        Text("访问密码标准", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
-                        Text("切换将要求强制重置", fontSize = dimens.textXs, color = mutedColor)
+                    Column(modifier = Modifier.langTextFade()) {
+                        Text(s.settingsPinStandard, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+                        Text(s.settingsPinStandardSub, fontSize = dimens.textXs, color = mutedColor)
                     }
                 }
                 ExemptLargeOnlyFontScale {
                     val exemptDimens = LocalLaClaveDimens.current
                     val lens = listOf(4, 6)
                     LaClaveSegmentedControl(
-                        options = listOf("4 位", "6 位"),
+                        options = listOf(s.settingsPin4, s.settingsPin6),
                         selectedIndex = if (settings.pinLength == 6) 1 else 0,
-                        activeTextColor = pinStandardTint,
+                        activeTextColor = groupAccent,
                         isDark = isDark,
                         onSelect = { idx -> onRequestChangePinStandard(lens[idx]) },
                         modifier = Modifier.width(116.dp),
                         height = 33.dp,
                         cornerRadius = 10.dp,
                         innerPadding = 3.dp,
-                        fontSize = exemptDimens.textSm
+                        fontSize = exemptDimens.textSm,
+                        preAdaptedColor = true
                     )
                 }
             }
             SettingsDivider(isDark)
-            SettingActionRow(Icons.Rounded.Pin, Color(0xFFFFCC00), "修改访问密码", "在当前密码标准下修改", isDark, onRequestChangePin)
+            SettingActionRow(Icons.Rounded.Pin, s.settingsChangePin, s.settingsChangePinSub, isDark, onRequestChangePin)
             SettingsDivider(isDark)
             SettingSwitchRow(
                 icon = Icons.Rounded.Shuffle,
-                iconTint = Color(0xFFAF52DE),
-                title = "开屏乱序键盘",
-                subtitle = "防窥视乱序布局",
+                title = s.settingsShuffleKeypad,
+                subtitle = s.settingsShuffleKeypadSub,
                 checked = settings.shuffleKeypadEnabled,
                 isDark = isDark,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(shuffleKeypadEnabled = v) } }
@@ -514,9 +703,8 @@ fun SettingsScreen(
             SettingsDivider(isDark)
             SettingSwitchRow(
                 icon = if (settings.allowScreenshot) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                iconTint = Color(0xFF7986CB),
-                title = "密码截屏权限",
-                subtitle = "密码明文状态下截屏",
+                title = s.settingsAllowScreenshot,
+                subtitle = s.settingsAllowScreenshotSub,
                 checked = settings.allowScreenshot,
                 isDark = isDark,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(allowScreenshot = v) } }
@@ -524,9 +712,8 @@ fun SettingsScreen(
             SettingsDivider(isDark)
             SettingSwitchRow(
                 icon = Icons.Rounded.ContentCopy,
-                iconTint = Color(0xFF5856D6),
-                title = "密码复制权限",
-                subtitle = "密码明文状态下复制",
+                title = s.settingsAllowPasswordCopy,
+                subtitle = s.settingsAllowPasswordCopySub,
                 checked = settings.allowPasswordCopy,
                 isDark = isDark,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(allowPasswordCopy = v) } }
@@ -535,28 +722,90 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        SettingsGroup(title = "数据管理", isDark = isDark) {
-            SettingActionRow(Icons.Rounded.Lock, Color(0xFF007AFF), "加密导出密码本", "独立 AES 加密保护", isDark, onOpenExport)
+        SettingsGroup(title = s.settingsGroupData, groupId = SettingsGroupId.DATA_MANAGEMENT, paletteMode = paletteMode, isDark = isDark) {
+            SettingActionRow(Icons.Rounded.Lock, s.settingsCryptoExport, s.settingsCryptoExportSub, isDark, onOpenExport)
             SettingsDivider(isDark)
-            SettingActionRow(Icons.Rounded.Key, Color(0xFFAF52DE), "解密恢复密码本", "从加密文件恢复数据", isDark, onOpenImport)
+            SettingActionRow(Icons.Rounded.Key, s.settingsCryptoImport, s.settingsCryptoImportSub, isDark, onOpenImport)
             SettingsDivider(isDark)
-            SettingActionRow(Icons.Rounded.AssignmentReturned, Color(0xFFFF8A65), "从剪贴板智能转换", "从个人记录导入(仅支持段落式)", isDark, onOpenSmartConvert)
+            SettingActionRow(OpenFormatExportIcon, s.settingsOpenFormatExport, s.settingsOpenFormatExportSub, isDark, onOpenOpenFormatExport)
+            SettingsDivider(isDark)
+            SettingActionRow(ThirdPartyImportIcon, s.settingsThirdPartyImport, s.settingsThirdPartyImportSub, isDark, onOpenThirdPartyImport)
+            SettingsDivider(isDark)
+            SettingActionRow(Icons.Rounded.AssignmentReturned, s.settingsSmartConvert, s.settingsSmartConvertSub, isDark, onOpenSmartConvert)
         }
 
         ExemptLargeOnlyFontScale {
             val exemptDimens = LocalLaClaveDimens.current
+            val footerScope = rememberCoroutineScope()
+            var isJumpingRelease by remember { mutableStateOf(false) }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(vertical = 40.dp)
-                    .jellyClickable(onClick = onOpenAbout),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(vertical = 40.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("- © 2026 La Clave -", fontSize = exemptDimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
-                Text("A secure local password vault 🛡️", fontSize = exemptDimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
-                Text("Tun & PaMa AG", fontSize = exemptDimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsFooterPill(
+                        leadingIcon = Icons.Outlined.Info,
+                        label = s.settingsFooterAbout,
+                        trailingIcon = null,
+                        isDark = isDark,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenAbout
+                    )
+                    SettingsFooterPill(
+                        leadingIcon = GitHubMarkIcon,
+                        label = s.settingsFooterUpdate,
+                        trailingIcon = Icons.Rounded.NorthEast,
+                        isDark = isDark,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (isJumpingRelease) return@SettingsFooterPill
+                            isJumpingRelease = true
+                            onShowAlert(s.settingsFooterJumpReleaseToast, false, AlertSeverity.INFO)
+                            footerScope.launch {
+                                delay(650L)
+                                onBeforeExternalJump()
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse(SETTINGS_OFFICIAL_RELEASES_URL)
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                                isJumpingRelease = false
+                            }
+                        }
+                    )
+                }
+                // 胶囊与第一行信息的间距为两行信息间距（8.dp）的 2 倍
+                Spacer(Modifier.height(16.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "A secure local password vault 🛡️",
+                        fontSize = exemptDimens.textXs,
+                        fontWeight = LaClaveBoldWeight,
+                        color = mutedColor
+                    )
+                    Text(
+                        "© 2026 Tun & PaMa AG",
+                        fontSize = exemptDimens.textXs,
+                        fontWeight = LaClaveBoldWeight,
+                        color = mutedColor
+                    )
+                }
             }
         }
     }
@@ -565,47 +814,70 @@ fun SettingsScreen(
 @Composable
 private fun SettingsGroup(
     title: String,
+    groupId: SettingsGroupId,
+    paletteMode: String,
     isDark: Boolean,
     headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val dimens = LocalLaClaveDimens.current
-    val titleColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
-    Column {
-        if (headerTrailing != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+    val targetColors = resolveSettingsGroupColors(groupId, paletteMode, isDark)
+    // 使用 Oklab 默认色彩空间进行 350ms 原地平滑属性插值，避免整组重建与闪烁
+    val animatedAccent by animateColorAsState(
+        targetValue = targetColors.accent,
+        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
+        label = "settings_group_accent_${groupId.name}"
+    )
+    val animatedHeaderTitle by animateColorAsState(
+        targetValue = targetColors.headerTitle,
+        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
+        label = "settings_group_header_${groupId.name}"
+    )
+    val groupColors = SettingsGroupColors(
+        accent = animatedAccent,
+        headerTitle = animatedHeaderTitle
+    )
+
+    CompositionLocalProvider(LocalSettingsGroupColors provides groupColors) {
+        Column {
+            if (headerTrailing != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = dimens.textSm,
+                        fontWeight = LaClaveBoldWeight,
+                        color = animatedHeaderTitle,
+                        modifier = Modifier.langTextFade()
+                    )
+                    headerTrailing()
+                }
+            } else {
                 Text(
                     text = title,
                     fontSize = dimens.textSm,
                     fontWeight = LaClaveBoldWeight,
-                    color = titleColor
+                    color = animatedHeaderTitle,
+                    modifier = Modifier
+                        .padding(bottom = 10.dp)
+                        .langTextFade()
                 )
-                headerTrailing()
             }
-        } else {
-            Text(
-                text = title,
-                fontSize = dimens.textSm,
-                fontWeight = LaClaveBoldWeight,
-                color = titleColor,
-                modifier = Modifier.padding(bottom = 10.dp)
-            )
-        }
-        val border = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, border, RoundedCornerShape(20.dp))
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp), content = content)
+            val border = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, border, RoundedCornerShape(20.dp))
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 5.dp), content = content)
+            }
         }
     }
 }
@@ -618,8 +890,8 @@ private fun SettingsDivider(isDark: Boolean) {
 @Composable
 private fun SettingSwitchRow(
     icon: ImageVector,
-    iconTint: Color,
     title: String,
+    animateTitle: Boolean = false,
     subtitle: String? = null,
     animateSubtitle: Boolean = false,
     checked: Boolean,
@@ -631,10 +903,20 @@ private fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val dimens = LocalLaClaveDimens.current
-    val resolvedTint = adaptAccentColor(iconTint, isDark)
+    val neutralIconColor = settingsNeutralIconColor(isDark)
+    val groupAccent = LocalSettingsGroupColors.current.accent
     val subtitleColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = verticalPadding),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (!enabled && onDisabledClick != null) {
+                    Modifier.jellyClickable(onClick = onDisabledClick)
+                } else {
+                    Modifier
+                }
+            )
+            .padding(vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -648,14 +930,24 @@ private fun SettingSwitchRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = resolvedTint,
+                tint = neutralIconColor,
                 modifier = Modifier
                     .size(dimens.iconBase)
                     .then(if (iconScaleY != 1f) Modifier.graphicsLayer { scaleY = iconScaleY } else Modifier)
             )
             Spacer(Modifier.width(15.dp))
-            Column {
-                Text(title, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+            Column(modifier = Modifier.langTextFade()) {
+                if (animateTitle) {
+                    AnimatedContent(
+                        targetState = title,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                        label = "setting_switch_title"
+                    ) { animTitle ->
+                        Text(animTitle, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+                    }
+                } else {
+                    Text(title, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+                }
                 if (subtitle != null) {
                     if (animateSubtitle) {
                         AnimatedContent(
@@ -673,11 +965,12 @@ private fun SettingSwitchRow(
         }
         LaClaveSwitch(
             checked = checked,
-            activeColor = resolvedTint,
+            activeColor = groupAccent,
             isDark = isDark,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
-            onDisabledClick = onDisabledClick
+            onDisabledClick = onDisabledClick,
+            preAdaptedColor = true
         )
     }
 }
@@ -685,32 +978,317 @@ private fun SettingSwitchRow(
 @Composable
 private fun SettingActionRow(
     icon: ImageVector,
-    iconTint: Color,
     title: String,
     subtitle: String,
     isDark: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    showChevron: Boolean = true
 ) {
     val dimens = LocalLaClaveDimens.current
-    val resolvedTint = adaptAccentColor(iconTint, isDark)
+    val neutralIconColor = settingsNeutralIconColor(isDark)
     val subtitleColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .jellyClickable(onClick = onClick)
             .padding(vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = neutralIconColor,
+                modifier = Modifier.size(dimens.iconBase)
+            )
+            Spacer(Modifier.width(15.dp))
+            Column(modifier = Modifier.langTextFade()) {
+                Text(title, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+                Text(subtitle, fontSize = dimens.textXs, color = subtitleColor)
+            }
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = subtitleColor.copy(alpha = 0.35f),
+                modifier = Modifier.size((dimens.iconBase - 5.dp).coerceAtLeast(15.dp))
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsFooterPill(
+    leadingIcon: ImageVector,
+    label: String,
+    trailingIcon: ImageVector?,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val exemptDimens = LocalLaClaveDimens.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.95f else 1f,
+        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+        label = "footer_pill_scale"
+    )
+    val pillBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFECECF1)
+    val pillBorder = if (isDark) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f) else Color(0xFFDCDCE2)
+    val contentColor = if (isDark) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f) else Color(0xFF48484A)
+
+    Row(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(pillBg)
+            .border(1.dp, pillBorder, CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = icon,
+            imageVector = leadingIcon,
             contentDescription = null,
-            tint = resolvedTint,
-            modifier = Modifier.size(dimens.iconBase)
+            tint = contentColor,
+            modifier = Modifier.size(17.dp)
         )
-        Spacer(Modifier.width(15.dp))
-        Column {
-            Text(title, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
-            Text(subtitle, fontSize = dimens.textXs, color = subtitleColor)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            fontSize = exemptDimens.textSm,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            modifier = Modifier.langTextFade()
+        )
+        if (trailingIcon != null) {
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = contentColor.copy(alpha = 0.72f),
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LanguageDropdownRow(
+    title: String,
+    currentLanguageCode: String,
+    neutralIconColor: Color,
+    groupAccent: Color,
+    isDark: Boolean,
+    onSelectLanguage: (AppLanguage) -> Unit
+) {
+    val dimens = LocalLaClaveDimens.current
+    val density = LocalDensity.current
+    val currentLang = AppLanguage.fromCode(currentLanguageCode)
+    val trackBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerLowest else Color(0xFFF5F5F7)
+    val trackBorder = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+    val popupBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White
+    val primaryText = if (isDark) MaterialTheme.colorScheme.onSurface else Color.Black
+
+    var expanded by remember { mutableStateOf(false) }
+    var renderMenu by remember { mutableStateOf(false) }
+    var triggerWidthPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            renderMenu = true
+        } else if (renderMenu) {
+            delay(150L)
+            renderMenu = false
+        }
+    }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "lang_dropdown_chevron"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Translate,
+                contentDescription = null,
+                tint = neutralIconColor,
+                modifier = Modifier.size(dimens.iconBase)
+            )
+            Spacer(Modifier.width(15.dp))
+            Text(
+                text = title,
+                fontSize = dimens.textBase,
+                fontWeight = LaClaveBoldWeight,
+                maxLines = 1,
+                modifier = Modifier.langTextFade()
+            )
+        }
+
+        ExemptLargeOnlyFontScale {
+            val exemptDimens = LocalLaClaveDimens.current
+            Box {
+                Row(
+                    modifier = Modifier
+                        .width(116.dp)
+                        .height(33.dp)
+                        .onGloballyPositioned { coords ->
+                            if (coords.size.width > 0) triggerWidthPx = coords.size.width
+                        }
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(trackBg)
+                        .border(1.dp, trackBorder, RoundedCornerShape(10.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { expanded = !expanded }
+                        .padding(start = 14.dp, end = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = currentLang.nativeLabel,
+                        fontSize = exemptDimens.textSm,
+                        fontWeight = LaClaveBoldWeight,
+                        color = groupAccent,
+                        maxLines = 1,
+                        modifier = Modifier.langTextFade()
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = groupAccent,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = chevronRotation }
+                    )
+                }
+
+                if (renderMenu && triggerWidthPx > 0) {
+                    val popupWidthDp = with(density) { triggerWidthPx.toDp() }.coerceAtLeast(116.dp)
+                    val shadowPadX = 12.dp
+                    val shadowPadTop = 4.dp
+                    val shadowPadBottom = 20.dp
+                    val offsetX = with(density) { shadowPadX.roundToPx() }
+                    val offsetY = with(density) { (33.dp + 6.dp - shadowPadTop).roundToPx() }
+                    Popup(
+                        alignment = Alignment.TopEnd,
+                        offset = IntOffset(offsetX, offsetY),
+                        onDismissRequest = { expanded = false },
+                        properties = PopupProperties(focusable = true)
+                    ) {
+                        CompositionLocalProvider(LocalDensity provides density) {
+                            var menuAnimVisible by remember { mutableStateOf(false) }
+                            LaunchedEffect(expanded) {
+                                menuAnimVisible = expanded
+                            }
+                            Box(modifier = Modifier.width(popupWidthDp + shadowPadX * 2)) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = menuAnimVisible,
+                                    enter = expandVertically(
+                                        animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                        expandFrom = Alignment.Top
+                                    ) + fadeIn(tween(160, easing = FastOutSlowInEasing)),
+                                    exit = shrinkVertically(
+                                        animationSpec = tween(140, easing = FastOutSlowInEasing),
+                                        shrinkTowards = Alignment.Top
+                                    ) + fadeOut(tween(120, easing = FastOutSlowInEasing))
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(
+                                            start = shadowPadX,
+                                            end = shadowPadX,
+                                            top = shadowPadTop,
+                                            bottom = shadowPadBottom
+                                        )
+                                    ) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .width(popupWidthDp)
+                                                .shadow(
+                                                    elevation = 16.dp,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    ambientColor = Color.Black.copy(alpha = 0.28f),
+                                                    spotColor = Color.Black.copy(alpha = 0.28f)
+                                                ),
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = popupBg,
+                                            border = BorderStroke(1.dp, trackBorder)
+                                        ) {
+                                            Column {
+                                                AppLanguage.entries.forEachIndexed { idx, lang ->
+                                                    val isSelected = lang == currentLang
+                                                    if (idx > 0) {
+                                                        HorizontalDivider(color = trackBorder)
+                                                    }
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clickable(
+                                                                interactionSource = remember { MutableInteractionSource() },
+                                                                indication = null
+                                                            ) {
+                                                                expanded = false
+                                                                onSelectLanguage(lang)
+                                                            }
+                                                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = lang.nativeLabel,
+                                                            fontSize = exemptDimens.textSm,
+                                                            fontWeight = if (isSelected) LaClaveBoldWeight else FontWeight.Medium,
+                                                            color = if (isSelected) groupAccent else primaryText,
+                                                            maxLines = 1
+                                                        )
+                                                        if (isSelected) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = null,
+                                                                tint = groupAccent,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

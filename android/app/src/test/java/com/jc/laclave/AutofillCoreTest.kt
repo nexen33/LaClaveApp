@@ -488,5 +488,259 @@ class AutofillCoreTest {
         assertTrue(twoStepPhoneWebForm.isTwoStepUsernameOnly)
         assertTrue(twoStepPhoneWebForm.canDelaySaveTwoStep)
     }
+
+    @Test
+    fun assistStructureAnalyzer_recognizesTotpFieldsWhileExcludingSmsCaptchaAndPaymentPin() {
+        // 1. 单框标准 TOTP 识别（Android 2faAppOTPCode / HTML one-time-code / 中文动态口令）
+        val singleHintTotp = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(
+                    nodeIndex = 0,
+                    autofillHints = listOf("2faAppOTPCode"),
+                    inputType = InputType.TYPE_CLASS_NUMBER,
+                    maxLength = 6,
+                    webDomain = "github.com",
+                    webScheme = "https"
+                )
+            ),
+            callingPackageName = "com.android.chrome",
+            isTrustedBrowser = true
+        )
+        assertTrue(singleHintTotp.hasFillableFields)
+        assertTrue(singleHintTotp.isOtpOnlyForm)
+        assertEquals(listOf(0), singleHintTotp.otpNodeIndices)
+
+        val singleWebTotp = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(
+                    nodeIndex = 0,
+                    htmlTag = "input",
+                    htmlAttributes = mapOf("type" to "text", "autocomplete" to "one-time-code"),
+                    webDomain = "auth.example.com",
+                    webScheme = "https"
+                )
+            ),
+            callingPackageName = "com.android.chrome",
+            isTrustedBrowser = true
+        )
+        assertTrue(singleWebTotp.isOtpOnlyForm)
+        assertEquals(listOf(0), singleWebTotp.otpNodeIndices)
+
+        val singleChineseTotp = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(
+                    nodeIndex = 0,
+                    hint = "请输入动态口令",
+                    inputType = InputType.TYPE_CLASS_NUMBER,
+                    maxLength = 6
+                )
+            ),
+            callingPackageName = "com.example.vaultclient",
+            isTrustedBrowser = false
+        )
+        assertTrue(singleChineseTotp.isOtpOnlyForm)
+        assertEquals(listOf(0), singleChineseTotp.otpNodeIndices)
+
+        // 2. 连续 6 格拆分 OTP 识别（单格 maxLength == 1 + 窗口强 TOTP 文案）
+        val splitNodes = (0 until 6).map { idx ->
+            AutofillNodeSnapshot(
+                nodeIndex = idx,
+                inputType = InputType.TYPE_CLASS_NUMBER,
+                maxLength = 1,
+                webDomain = "discord.com",
+                webScheme = "https"
+            )
+        }
+        val splitTotp = AutofillStructureAnalyzer.analyze(
+            nodes = splitNodes,
+            callingPackageName = "com.android.chrome",
+            isTrustedBrowser = true,
+            windowStaticTexts = listOf("Enter the 6-digit code from your authenticator app")
+        )
+        assertTrue(splitTotp.isOtpOnlyForm)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), splitTotp.otpNodeIndices)
+
+        // 3. 严格负向排除：smsOTPCode、短信验证码、图形验证码、支付密码与含"获取验证码"按钮页
+        val smsHintForm = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(
+                    nodeIndex = 0,
+                    autofillHints = listOf("smsOTPCode"),
+                    inputType = InputType.TYPE_CLASS_NUMBER,
+                    maxLength = 6
+                )
+            ),
+            callingPackageName = "com.bank.app",
+            isTrustedBrowser = false
+        )
+        assertFalse(smsHintForm.hasFillableFields)
+        assertTrue(smsHintForm.otpNodeIndices.isEmpty())
+
+        val captchaAndPayForm = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(nodeIndex = 0, hint = "图形验证码", maxLength = 4),
+                AutofillNodeSnapshot(
+                    nodeIndex = 1,
+                    hint = "支付密码",
+                    inputType = InputType.TYPE_CLASS_NUMBER,
+                    maxLength = 6
+                )
+            ),
+            callingPackageName = "com.pay.app",
+            isTrustedBrowser = false
+        )
+        assertFalse(captchaAndPayForm.hasFillableFields)
+        assertTrue(captchaAndPayForm.otpNodeIndices.isEmpty())
+
+        val smsWindowForm = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(
+                    nodeIndex = 0,
+                    hint = "验证码",
+                    inputType = InputType.TYPE_CLASS_NUMBER,
+                    maxLength = 6
+                )
+            ),
+            callingPackageName = "com.social.app",
+            isTrustedBrowser = false,
+            windowStaticTexts = listOf("获取验证码")
+        )
+        assertFalse(smsWindowForm.hasFillableFields)
+        assertTrue(smsWindowForm.otpNodeIndices.isEmpty())
+
+        // 4. 三栏同屏表单（账号 + 密码 + TOTP）联合直填识别
+        val threeFieldForm = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(
+                    nodeIndex = 0,
+                    htmlTag = "input",
+                    htmlAttributes = mapOf("type" to "text", "autocomplete" to "username"),
+                    webDomain = "sso.example.org",
+                    webScheme = "https"
+                ),
+                AutofillNodeSnapshot(
+                    nodeIndex = 1,
+                    htmlTag = "input",
+                    htmlAttributes = mapOf("type" to "password"),
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                    webDomain = "sso.example.org",
+                    webScheme = "https"
+                ),
+                AutofillNodeSnapshot(
+                    nodeIndex = 2,
+                    htmlTag = "input",
+                    htmlAttributes = mapOf("type" to "text", "autocomplete" to "one-time-code"),
+                    maxLength = 6,
+                    webDomain = "sso.example.org",
+                    webScheme = "https"
+                )
+            ),
+            callingPackageName = "com.android.chrome",
+            isTrustedBrowser = true
+        )
+        assertTrue(threeFieldForm.hasFillableFields)
+        assertFalse(threeFieldForm.isOtpOnlyForm)
+        assertEquals(0, threeFieldForm.usernameNodeIndex)
+        assertEquals(1, threeFieldForm.passwordNodeIndex)
+        assertEquals(listOf(2), threeFieldForm.otpNodeIndices)
+    }
+
+    @Test
+    fun assistStructureAnalyzer_handlesPayPalMultilingual2faAndBlocksCvvOrActiveSms() {
+        // 1. PayPal 原生无 hints 裸 6 位数字框 + 窗口 2-step / authenticator app 语境
+        val paypalBareNumericTotp = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(
+                    nodeIndex = 0,
+                    inputType = InputType.TYPE_CLASS_NUMBER,
+                    maxLength = 6
+                )
+            ),
+            callingPackageName = "com.paypal.android.p2pmobile",
+            isTrustedBrowser = false,
+            windowStaticTexts = listOf(
+                "2-step verification",
+                "Enter the 6-digit code from your authenticator app"
+            )
+        )
+        assertTrue(paypalBareNumericTotp.hasFillableFields)
+        assertTrue(paypalBareNumericTotp.isOtpOnlyForm)
+        assertEquals(listOf(0), paypalBareNumericTotp.otpNodeIndices)
+
+        // 2. 强 2FA 页含底部次级 Resend / Send code 链接：仍应识别为 TOTP
+        val totpWithSecondaryResend = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(
+                    nodeIndex = 0,
+                    hint = "Security code",
+                    inputType = InputType.TYPE_CLASS_NUMBER,
+                    maxLength = 6
+                )
+            ),
+            callingPackageName = "com.paypal.android.p2pmobile",
+            isTrustedBrowser = false,
+            windowStaticTexts = listOf(
+                "Enter code from Authenticator app",
+                "Send code"
+            )
+        )
+        assertTrue(totpWithSecondaryResend.isOtpOnlyForm)
+        assertEquals(listOf(0), totpWithSecondaryResend.otpNodeIndices)
+
+        // 3. 德语 / 法语 / 西班牙语验证器场景识别
+        val deTotp = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(nodeIndex = 0, hint = "Sicherheitscode", inputType = InputType.TYPE_CLASS_NUMBER, maxLength = 6)
+            ),
+            callingPackageName = "com.bank.de",
+            isTrustedBrowser = false,
+            windowStaticTexts = listOf("Bitte Code aus Authentifikator eingeben")
+        )
+        assertTrue(deTotp.isOtpOnlyForm)
+
+        val frTotp = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(nodeIndex = 0, inputType = InputType.TYPE_CLASS_NUMBER, maxLength = 6)
+            ),
+            callingPackageName = "com.bank.fr",
+            isTrustedBrowser = false,
+            windowStaticTexts = listOf("Double authentification")
+        )
+        assertTrue(frTotp.isOtpOnlyForm)
+
+        val esTotp = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(nodeIndex = 0, hint = "Código de seguridad", inputType = InputType.TYPE_CLASS_NUMBER, maxLength = 6)
+            ),
+            callingPackageName = "com.bank.es",
+            isTrustedBrowser = false,
+            windowStaticTexts = listOf("Verificación en dos pasos")
+        )
+        assertTrue(esTotp.isOtpOnlyForm)
+
+        // 4. 负例：信用卡结账页面含 Card number / Expiration 时，Security code (CVV) 严禁误触发 TOTP
+        val cardCvvForm = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(nodeIndex = 0, hint = "Card number", inputType = InputType.TYPE_CLASS_NUMBER),
+                AutofillNodeSnapshot(nodeIndex = 1, hint = "Expiration", inputType = InputType.TYPE_CLASS_NUMBER),
+                AutofillNodeSnapshot(nodeIndex = 2, hint = "Security code", inputType = InputType.TYPE_CLASS_NUMBER, maxLength = 4)
+            ),
+            callingPackageName = "com.paypal.android.p2pmobile",
+            isTrustedBrowser = false
+        )
+        assertTrue(cardCvvForm.otpNodeIndices.isEmpty())
+
+        // 5. 负例：活跃短信发送页（即便带 2-step 标题）绝不能被当成 TOTP 误触
+        val activeSmsForm = AutofillStructureAnalyzer.analyze(
+            nodes = listOf(
+                AutofillNodeSnapshot(nodeIndex = 0, hint = "Security code", inputType = InputType.TYPE_CLASS_NUMBER, maxLength = 6)
+            ),
+            callingPackageName = "com.paypal.android.p2pmobile",
+            isTrustedBrowser = false,
+            windowStaticTexts = listOf("2-step verification", "We sent a code to +49 •••• 8910")
+        )
+        assertFalse(activeSmsForm.hasFillableFields)
+        assertTrue(activeSmsForm.otpNodeIndices.isEmpty())
+    }
 }
 

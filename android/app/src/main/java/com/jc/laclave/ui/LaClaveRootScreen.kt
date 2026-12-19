@@ -3,6 +3,7 @@ package com.jc.laclave.ui
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -33,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -44,27 +46,48 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.jc.laclave.core.security.SecureClipboardManager
+import com.jc.laclave.core.totp.TotpImportSource
 import com.jc.laclave.ui.auth.AuthSplashScreen
 import com.jc.laclave.ui.auth.PinKeypadSheet
 import com.jc.laclave.ui.components.FloatingAlertBanner
 import com.jc.laclave.ui.components.LaClaveConfirmDialog
+import com.jc.laclave.ui.components.LaClaveHaptics
 import com.jc.laclave.ui.components.TopNavHeader
 import com.jc.laclave.ui.editor.AutofillConfigTopDrawer
+import com.jc.laclave.ui.editor.BoundTotpProjection
 import com.jc.laclave.ui.editor.PassEditorDrawer
+import com.jc.laclave.ui.editor.PasswordGeneratorTopDrawer
+import com.jc.laclave.ui.editor.TotpConfigTopDrawer
 import com.jc.laclave.ui.home.HomeSearchScreen
+import com.jc.laclave.ui.i18n.AppLanguage
+import com.jc.laclave.ui.i18n.AppStringsRegistry
+import com.jc.laclave.ui.i18n.LocalAppStrings
+import com.jc.laclave.ui.i18n.LocalLangTextAlphaProvider
+import com.jc.laclave.ui.i18n.VaultLayoutPolicy
 import com.jc.laclave.ui.settings.AboutDialog
 import com.jc.laclave.ui.settings.AutofillGuideDialog
 import com.jc.laclave.ui.settings.CryptoBackupDialogs
+import com.jc.laclave.ui.settings.OpenFormatExportDialog
+import com.jc.laclave.ui.settings.SettingsGroupId
 import com.jc.laclave.ui.settings.SettingsScreen
+import com.jc.laclave.ui.settings.ThirdPartyImportDialog
+import com.jc.laclave.ui.settings.TotpExchangeDialogs
+import com.jc.laclave.ui.settings.TotpManagementDialog
+import com.jc.laclave.ui.settings.resolveSettingsGroupColors
+import com.jc.laclave.ui.state.AlertSeverity
 import com.jc.laclave.ui.state.CryptoDialogMode
 import com.jc.laclave.ui.state.LaClaveUiState
 import com.jc.laclave.ui.state.LaClaveViewModel
 import com.jc.laclave.ui.state.MainTab
+import com.jc.laclave.ui.state.PasswordGenConfig
 import com.jc.laclave.ui.state.PinModalMode
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LaClaveTheme
@@ -80,13 +103,104 @@ fun LaClaveRootScreen(
     viewModel: LaClaveViewModel,
     appVersion: String,
     onRequestBiometric: () -> Unit,
+    onRequestOpenExportBiometric: () -> Unit = {},
     onRequestCreateExportFile: (String) -> Unit,
     onRequestOpenImportFile: () -> Unit,
+    onRequestCreateTotpExportFile: (String, Boolean) -> Unit,
+    onRequestOpenTotpImportFile: (TotpImportSource) -> Unit,
+    onRequestOpenThirdPartyImportFile: (com.jc.laclave.data.parser.ThirdPartyVaultSource) -> Unit = {},
+    onSensitiveVisibilityChanged: (source: String, visible: Boolean) -> Unit = { _, _ -> },
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val configuration = LocalConfiguration.current
     val isDark = state.settings.themeMode == "dark"
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    var isQuickTotpExpanded by remember { mutableStateOf(false) }
+
+    // 两阶段文本层「快隐慢显」语言切换（80ms 淡出 -> 透明瞬间切语言 -> 160ms 淡入），卡片与图标原地不动
+    val targetLanguage = state.settings.appLanguage
+    var displayedLanguage by remember { mutableStateOf(targetLanguage) }
+    val langTextAlpha = remember { Animatable(1f) }
+    LaunchedEffect(targetLanguage) {
+        if (targetLanguage == displayedLanguage) {
+            if (langTextAlpha.value < 1f) {
+                langTextAlpha.animateTo(1f, tween(160, easing = FastOutSlowInEasing))
+            }
+            return@LaunchedEffect
+        }
+        try {
+            val remainingFadeOutMs = (80f * langTextAlpha.value.coerceIn(0f, 1f)).toInt().coerceAtLeast(16)
+            langTextAlpha.animateTo(0f, tween(remainingFadeOutMs, easing = FastOutSlowInEasing))
+            displayedLanguage = targetLanguage
+            langTextAlpha.animateTo(1f, tween(160, easing = FastOutSlowInEasing))
+        } finally {
+            displayedLanguage = targetLanguage
+            langTextAlpha.snapTo(1f)
+        }
+    }
+    val currentStrings = remember(displayedLanguage) {
+        AppLanguage.fromCode(displayedLanguage).strings
+    }
+
+    // 监听仓库智能双布局真实切换（冷启动加载完成前不触发；切换后弹出顶部单行绿勾提示）
+    val vaultCategories = remember(state.notes) {
+        state.notes.map { it.category }.distinct()
+    }
+    val useSingleColVault = remember(targetLanguage, vaultCategories, state.settings.fontSizeMode) {
+        VaultLayoutPolicy.useSingleColumnVaultLayout(
+            languageCode = targetLanguage,
+            allCategories = vaultCategories,
+            fontSizeMode = state.settings.fontSizeMode
+        )
+    }
+    var lastObservedVaultSingleCol by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(state.isAuthPassed, state.isMigrationReady, useSingleColVault) {
+        if (!state.isAuthPassed || !state.isMigrationReady) {
+            lastObservedVaultSingleCol = null
+            return@LaunchedEffect
+        }
+        val prev = lastObservedVaultSingleCol
+        lastObservedVaultSingleCol = useSingleColVault
+        if (prev != null && prev != useSingleColVault) {
+            // 若由切换语言触发，等待文本淡入完成后以新语言弹出提示
+            if (displayedLanguage != targetLanguage) {
+                delay(260L)
+            }
+            val msg = AppLanguage.fromCode(targetLanguage).strings.vaultLayoutAdjustedToast
+            viewModel.showAlert(msg, isBottom = false, severity = AlertSeverity.SUCCESS)
+        }
+    }
+
+    LaunchedEffect(
+        state.isEditorOpen,
+        state.isAuthPassed,
+        state.searchQuery,
+        state.settings.totpSearchQuickExpandEnabled
+    ) {
+        if (
+            state.isEditorOpen ||
+            !state.isAuthPassed ||
+            state.searchQuery.isNotEmpty() ||
+            !state.settings.totpSearchQuickExpandEnabled
+        ) {
+            isQuickTotpExpanded = false
+        }
+    }
+
+    SideEffect {
+        LaClaveHaptics.enabled = state.settings.hapticEnabled
+    }
+    LaunchedEffect(state.hapticConfirmNonce) {
+        if (state.hapticConfirmNonce > 0) LaClaveHaptics.confirm(view)
+    }
+    LaunchedEffect(state.hapticRejectNonce) {
+        if (state.hapticRejectNonce > 0) LaClaveHaptics.reject(view)
+    }
+    LaunchedEffect(state.hapticTickNonce) {
+        if (state.hapticTickNonce > 0) LaClaveHaptics.tick(view)
+    }
 
     var isSearchDrawerHidden by remember { mutableStateOf(false) }
     LaunchedEffect(state.activeTab, state.searchQuery) {
@@ -120,9 +234,21 @@ fun LaClaveRootScreen(
         when {
             state.pinDialog.isOpen -> viewModel.closePinDialog()
             state.cryptoDialog.isOpen -> viewModel.closeCryptoDialog()
+            state.totpExchangeDialog.isOpen -> {
+                if (!state.totpExchangeDialog.isProcessing) viewModel.closeTotpExchangeDialog()
+            }
+            state.thirdPartyImportDialog.isOpen -> {
+                if (!state.thirdPartyImportDialog.isProcessing) viewModel.closeThirdPartyImportDialog()
+            }
+            state.showOpenFormatExportDialog -> {
+                if (!state.isOpenFormatExportProcessing) viewModel.closeOpenFormatExportDialog()
+            }
             state.showAboutDialog -> viewModel.setShowAboutDialog(false)
             state.showAutofillGuideDialog -> viewModel.setShowAutofillGuideDialog(false)
+            state.showTotpManagementDialog -> viewModel.setShowTotpManagementDialog(false)
             state.showAutofillBindingDialog -> viewModel.closeAutofillBindingDialog()
+            state.showTotpConfigDrawer -> viewModel.closeTotpConfigDrawer()
+            state.showPasswordGenDrawer -> viewModel.closePasswordGenDrawer()
             state.deleteConfirmNoteId != null -> viewModel.requestDeleteNote(null)
             state.showBioDisableConfirm -> viewModel.setShowBioDisableConfirm(false)
             state.quickMoveNoteId != null -> viewModel.openQuickMoveCategory(null)
@@ -130,6 +256,7 @@ fun LaClaveRootScreen(
             state.showColorReassignConfirm -> viewModel.setShowColorReassignConfirm(false)
             state.isEditorOpen -> viewModel.closeEditor()
             state.expandedHomeCardId != null -> viewModel.toggleHomeCardExpand(state.expandedHomeCardId)
+            state.activeTab == MainTab.HOME && isQuickTotpExpanded -> isQuickTotpExpanded = false
             state.activeTab == MainTab.HOME && state.searchQuery.isNotEmpty() -> viewModel.clearSearchImmediately()
             state.activeTab == MainTab.VAULT && state.selectedVaultCategory != null -> viewModel.selectVaultCategory(null)
             else -> {
@@ -138,7 +265,7 @@ fun LaClaveRootScreen(
                     onExitApp()
                 } else {
                     lastBackPressMs = now
-                    viewModel.showAlert("再划一次退出 App", isBottom = true)
+                    viewModel.showAlert(currentStrings.toastSwipeAgainToExit, isBottom = true, severity = AlertSeverity.INFO)
                 }
             }
         }
@@ -146,10 +273,13 @@ fun LaClaveRootScreen(
 
     val rawNonConfigBlur = when {
         state.pinDialog.isOpen -> if (state.pinDialog.mode == PinModalMode.VERIFY_LAUNCH) 18.dp else 22.dp
-        state.cryptoDialog.isOpen || state.showAboutDialog || state.showAutofillGuideDialog ||
-            state.deleteConfirmNoteId != null || state.quickMoveNoteId != null ||
-            state.editingCategoryName != null || state.showColorReassignConfirm ||
-            state.showBioDisableConfirm -> 8.dp
+        state.cryptoDialog.isOpen || state.totpExchangeDialog.isOpen ||
+            state.thirdPartyImportDialog.isOpen ||
+            state.showOpenFormatExportDialog ||
+            state.showAboutDialog || state.showAutofillGuideDialog ||
+            state.showTotpManagementDialog || state.deleteConfirmNoteId != null ||
+            state.quickMoveNoteId != null || state.editingCategoryName != null ||
+            state.showColorReassignConfirm || state.showBioDisableConfirm -> 8.dp
         else -> 0.dp
     }
     val nonConfigBlurRadius by animateDpAsState(
@@ -157,24 +287,46 @@ fun LaClaveRootScreen(
         animationSpec = tween(durationMillis = 280),
         label = "root_blur_radius"
     )
+    val isAnyTopDrawerOpen = state.showAutofillBindingDialog || state.showTotpConfigDrawer || state.showPasswordGenDrawer
     val solidBackdropAlpha by animateFloatAsState(
-        targetValue = if (state.showAutofillBindingDialog) 1f else 0f,
+        targetValue = if (isAnyTopDrawerOpen) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (state.showAutofillBindingDialog) 360 else 440,
+            durationMillis = if (isAnyTopDrawerOpen) 360 else 440,
             easing = FastOutSlowInEasing
         ),
         label = "config_solid_backdrop_alpha"
     )
     var topNavHeightPx by remember { mutableIntStateOf(0) }
     var baseSunkTopInRootPx by remember { mutableStateOf<Float?>(null) }
-    var liveTopDrawerBottomPx by remember { mutableStateOf<Float?>(null) }
+    var baseTotpSunkTopInRootPx by remember { mutableStateOf<Float?>(null) }
+    var baseTotpAddedSunkTopInRootPx by remember { mutableStateOf<Float?>(null) }
+    var liveAutofillBottomPx by remember { mutableStateOf<Float?>(null) }
+    var liveTotpBottomPx by remember { mutableStateOf<Float?>(null) }
+    var livePasswordGenBottomPx by remember { mutableStateOf<Float?>(null) }
 
     LaClaveTheme(
         isDark = isDark,
         fontSizeMode = state.settings.fontSizeMode
     ) {
         val density = LocalDensity.current
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+        // 按布局环境指纹持久化抽屉内部锚点，杜绝锁屏销毁重建后丢失测量坐标导致多下拉错位
+        val layoutFingerprint = remember(
+            density.density,
+            state.settings.fontSizeMode,
+            configuration.screenHeightDp,
+            configuration.screenWidthDp
+        ) {
+            "${density.density}|${state.settings.fontSizeMode}|${configuration.screenHeightDp}x${configuration.screenWidthDp}"
+        }
+        var cachedTitleRowBottomPx by remember(layoutFingerprint) { mutableStateOf(0f) }
+        var cachedPasswordRowBottomPx by remember(layoutFingerprint) { mutableStateOf(0f) }
+        var cachedAccountRowBottomPx by remember(layoutFingerprint) { mutableStateOf(0f) }
+
+        CompositionLocalProvider(
+            LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+            LocalAppStrings provides currentStrings,
+            LocalLangTextAlphaProvider provides { langTextAlpha.value }
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -224,7 +376,12 @@ fun LaClaveRootScreen(
                             )
                         }
 
-                        val shouldPadIme = !state.isEditorOpen && !state.cryptoDialog.isOpen && !state.pinDialog.isOpen
+                        val shouldPadIme = !state.isEditorOpen &&
+                            !state.cryptoDialog.isOpen &&
+                            !state.totpExchangeDialog.isOpen &&
+                            !state.thirdPartyImportDialog.isOpen &&
+                            !state.showOpenFormatExportDialog &&
+                            !state.pinDialog.isOpen
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -246,20 +403,36 @@ fun LaClaveRootScreen(
                                 when (tab) {
                                     MainTab.HOME -> HomeSearchScreen(
                                         notes = state.notes,
+                                        importedTotps = state.importedTotps,
                                         searchQuery = state.searchQuery,
                                         debouncedQuery = state.debouncedQuery,
                                         expandedCardId = state.expandedHomeCardId,
                                         visiblePasswordIds = state.visiblePasswordIds,
                                         allowPasswordCopy = state.settings.allowPasswordCopy,
                                         isDark = isDark,
+                                        totpQuickExpandEnabled = state.settings.totpSearchQuickExpandEnabled,
+                                        totpQuickOrder = state.settings.totpQuickOrder,
+                                        isQuickTotpExpanded = isQuickTotpExpanded,
+                                        onQuickTotpExpandedChange = { isQuickTotpExpanded = it },
+                                        onPersistTotpQuickOrder = viewModel::updateTotpQuickOrder,
                                         onQueryChange = viewModel::updateSearchQuery,
                                         onClearSearch = viewModel::clearSearchImmediately,
                                         onToggleExpand = viewModel::toggleHomeCardExpand,
                                         onTogglePasswordVisibility = viewModel::togglePasswordVisibility,
                                         onLongPressEdit = { id -> viewModel.openEditor(id) },
-                                        onCopyAccount = { acc -> viewModel.copySensitive(context, acc, "账号已复制", markSensitive = false) },
-                                        onCopyPassword = { pwd -> viewModel.copySensitive(context, pwd, "密码复制成功") },
-                                        onCopyExtraLine = { line -> viewModel.copySensitive(context, line, "附加信息已复制") }
+                                        onCopyAccount = { acc -> viewModel.copySensitive(context, acc, currentStrings.toastAccountCopied, markSensitive = false) },
+                                        onCopyPassword = { pwd -> viewModel.copySensitive(context, pwd, currentStrings.toastPasswordCopied) },
+                                        onCopyExtraLine = { line -> viewModel.copySensitive(context, line, currentStrings.toastExtraCopied) },
+                                        onCopyTotp = { code, periodSeconds ->
+                                            val ttlMs = SecureClipboardManager.computeTotpRemainingTtlMs(periodSeconds)
+                                            viewModel.copySensitive(
+                                                context = context,
+                                                text = code,
+                                                alertMessage = currentStrings.toastTotpCopied,
+                                                markSensitive = false,
+                                                ttlMs = ttlMs
+                                            )
+                                        }
                                     )
 
                                     MainTab.VAULT -> VaultCategoryScreen(
@@ -270,14 +443,16 @@ fun LaClaveRootScreen(
                                         visiblePasswordIds = state.visiblePasswordIds,
                                         fastCatEditEnabled = state.settings.fastCatEditEnabled,
                                         allowPasswordCopy = state.settings.allowPasswordCopy,
+                                        vaultSortMode = state.settings.vaultSortMode,
                                         onSelectCategory = viewModel::selectVaultCategory,
                                         onToggleCardExpand = viewModel::toggleVaultCardExpand,
                                         onTogglePasswordVisibility = viewModel::togglePasswordVisibility,
                                         onLongPressEditNote = { id -> viewModel.openEditor(id) },
                                         onLongPressEditCategory = viewModel::openEditCategory,
                                         onOpenQuickMove = viewModel::openQuickMoveCategory,
-                                        onCopyPassword = { pwd -> viewModel.copySensitive(context, pwd, "密码复制成功") },
-                                        onShowAlert = { msg -> viewModel.showAlert(msg) }
+                                        onCopyPassword = { pwd -> viewModel.copySensitive(context, pwd, currentStrings.toastPasswordCopied) },
+                                        onUpdateVaultSortMode = viewModel::updateVaultSortMode,
+                                        onShowAlert = { msg -> viewModel.showAlert(msg, severity = AlertSeverity.INFO) }
                                     )
 
                                     MainTab.SETTINGS -> SettingsScreen(
@@ -289,7 +464,12 @@ fun LaClaveRootScreen(
                                         onOpenImport = {
                                             viewModel.scanLatestBackupOrPickFile(context, onRequestOpenImportFile)
                                         },
+                                        onOpenOpenFormatExport = viewModel::openOpenFormatExportDialog,
+                                        onOpenThirdPartyImport = viewModel::openThirdPartyImportDialog,
                                         onOpenSmartConvert = { viewModel.openCryptoDialog(CryptoDialogMode.SMART_CONVERT) },
+                                        onOpenTotpExport = viewModel::openTotpExportDialog,
+                                        onOpenTotpImport = viewModel::openTotpImportPicker,
+                                        onOpenTotpManagement = { viewModel.setShowTotpManagementDialog(true) },
                                         onRequestChangePinStandard = { len ->
                                             if (state.settings.pinLength != len) {
                                                 viewModel.openPinDialog(PinModalMode.FORCE_CHANGE_OLD, targetLength = len)
@@ -299,7 +479,7 @@ fun LaClaveRootScreen(
                                         onOpenAbout = { viewModel.setShowAboutDialog(true) },
                                         onOpenAutofillGuide = { viewModel.setShowAutofillGuideDialog(true) },
                                         onBeforeExternalJump = { viewModel.autoLock.isSystemIntentActive = true },
-                                        onShowAlert = { msg, isBottom -> viewModel.showAlert(msg, isBottom) }
+                                        onShowAlert = { msg, isBottom, severity -> viewModel.showAlert(msg, isBottom, severity = severity) }
                                     )
                                 }
                             }
@@ -324,32 +504,54 @@ fun LaClaveRootScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(30f)
-                        .padding(top = topInsetDp)
                         .then(
                             if (nonConfigBlurRadius > 0.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                 Modifier.blur(nonConfigBlurRadius)
                             } else Modifier
                         )
+                        .padding(top = topInsetDp)
                 ) {
                     val editingNote = state.editingNoteId?.let { id -> state.notes.find { it.id == id } }
+                    val savedPasswordGenConfig = remember(state.settings.passwordGenConfigRaw) {
+                        PasswordGenConfig.decodeCompact(state.settings.passwordGenConfigRaw)
+                    }
                     PassEditorDrawer(
                         isOpen = state.isEditorOpen,
                         isSearchDrawerHidden = isSearchDrawerHidden,
                         isDark = isDark,
                         editingNote = editingNote,
                         editorUris = state.editorUris,
+                        editorTotpUri = state.editorTotpUri,
                         editorDraft = state.editorDraft,
                         isAutofillConfigOpen = state.showAutofillBindingDialog,
-                        magneticTopDrawerBottomPx = liveTopDrawerBottomPx,
+                        isTotpConfigOpen = state.showTotpConfigDrawer,
+                        isPasswordGenOpen = state.showPasswordGenDrawer,
+                        magneticTopDrawerBottomPx = liveAutofillBottomPx,
+                        magneticTotpTopDrawerBottomPx = liveTotpBottomPx,
+                        magneticPasswordGenTopDrawerBottomPx = livePasswordGenBottomPx,
+                        passwordGenConfig = savedPasswordGenConfig,
                         allNotes = state.notes,
                         onOpenNew = { viewModel.openEditor(null) },
                         onDismiss = viewModel::closeEditor,
                         onSave = viewModel::saveNote,
                         onRequestDelete = { id -> viewModel.requestDeleteNote(id) },
                         onOpenAutofillBinding = viewModel::openAutofillBindingDialog,
+                        onOpenTotpConfig = viewModel::openTotpConfigDrawer,
+                        onOpenPasswordGenerator = viewModel::openPasswordGenDrawer,
                         onDraftChange = viewModel::updateEditorDraft,
+                        initialTitleRowBottomInDrawerPx = cachedTitleRowBottomPx,
+                        initialPasswordRowBottomInDrawerPx = cachedPasswordRowBottomPx,
+                        initialAccountRowBottomInDrawerPx = cachedAccountRowBottomPx,
+                        onTitleRowBottomMeasured = { cachedTitleRowBottomPx = it },
+                        onPasswordRowBottomMeasured = { cachedPasswordRowBottomPx = it },
+                        onAccountRowBottomMeasured = { cachedAccountRowBottomPx = it },
                         onBaseSunkTopMeasured = { baseSunkTopInRootPx = it },
-                        onShowAlert = { msg -> viewModel.showAlert(msg) }
+                        onTotpSunkTopMeasured = { baseTotpSunkTopInRootPx = it },
+                        onTotpAddedSunkTopMeasured = { baseTotpAddedSunkTopInRootPx = it },
+                        onSensitivePasswordVisibleChanged = { visible ->
+                            onSensitiveVisibilityChanged("editor_password", visible)
+                        },
+                        onShowAlert = { msg -> viewModel.showAlert(msg, severity = AlertSeverity.ERROR) }
                     )
                 }
             }
@@ -365,16 +567,85 @@ fun LaClaveRootScreen(
                     onWorkingUrisChange = viewModel::updateAutofillBindingDraftUris,
                     onDismiss = viewModel::closeAutofillBindingDialog,
                     onConfirm = viewModel::updateEditorUris,
-                    onLiveBottomChanged = { liveTopDrawerBottomPx = it },
-                    onShowAlert = { msg -> viewModel.showAlert(msg, isBottom = false) }
+                    onLiveBottomChanged = { liveAutofillBottomPx = it },
+                    onShowAlert = { msg -> viewModel.showAlert(msg, isBottom = false, severity = AlertSeverity.ERROR) }
                 )
+
+                val boundTotpProjections = remember(state.notes) {
+                    state.notes.mapNotNull { note ->
+                        note.totpUri?.takeIf { it.isNotBlank() }?.let { uri ->
+                            BoundTotpProjection(
+                                noteId = note.id,
+                                uri = uri,
+                                fallbackIssuer = note.title,
+                                fallbackAccount = note.account
+                            )
+                        }
+                    }
+                }
+                TotpConfigTopDrawer(
+                    isOpen = state.showTotpConfigDrawer,
+                    isAuthPassed = state.isAuthPassed,
+                    isDark = isDark,
+                    accentHex = state.totpConfigAccentHex,
+                    accountTitle = state.editorDraft?.title.orEmpty(),
+                    accountName = state.editorDraft?.account.orEmpty(),
+                    initialUri = if (state.hasTotpConfigDraft) state.totpConfigDraftUri else state.editorTotpUri,
+                    initialPoolTotpId = if (state.hasTotpConfigDraft) state.totpConfigDraftPoolId else state.editorPoolTotpId,
+                    importedTotps = state.importedTotps,
+                    boundNotes = boundTotpProjections,
+                    currentEditingNoteId = state.editingNoteId,
+                    baseSunkTopInRootPx = baseTotpSunkTopInRootPx,
+                    addedSunkTopInRootPx = baseTotpAddedSunkTopInRootPx,
+                    onBeforeCameraPermission = { viewModel.autoLock.isSystemIntentActive = true },
+                    onAfterCameraPermission = { viewModel.autoLock.isSystemIntentActive = false },
+                    onWorkingTotpChange = viewModel::updateTotpConfigDraft,
+                    onDismiss = viewModel::closeTotpConfigDrawer,
+                    onConfirm = viewModel::confirmEditorTotp,
+                    onLiveBottomChanged = { liveTotpBottomPx = it },
+                    onSensitiveSecretVisibleChanged = { visible ->
+                        onSensitiveVisibilityChanged("totp_secret_input", visible)
+                    },
+                    onShowAlert = { msg -> viewModel.showAlert(msg, isBottom = false, severity = AlertSeverity.ERROR) }
+                )
+
+                val savedPwdGenCfg = remember(state.settings.passwordGenConfigRaw) {
+                    PasswordGenConfig.decodeCompact(state.settings.passwordGenConfigRaw)
+                }
+                PasswordGeneratorTopDrawer(
+                    isOpen = state.showPasswordGenDrawer,
+                    isDark = isDark,
+                    accentHex = state.passwordGenAccentHex,
+                    savedConfig = savedPwdGenCfg,
+                    baseSunkTopInRootPx = baseTotpSunkTopInRootPx,
+                    onSaveConfig = viewModel::savePasswordGenConfigSuspending,
+                    onCopyPassword = { pwd ->
+                        viewModel.copySensitive(context, pwd, currentStrings.toastPasswordCopiedShort, markSensitive = true)
+                    },
+                    onDismiss = viewModel::closePasswordGenDrawer,
+                    onUsePassword = viewModel::applyGeneratedPasswordToEditor,
+                    onLiveBottomChanged = { livePasswordGenBottomPx = it },
+                    onSensitivePasswordVisibleChanged = { visible ->
+                        onSensitiveVisibilityChanged("password_gen_drawer", visible)
+                    },
+                    onShowAlert = { msg -> viewModel.showAlert(msg, isBottom = false, severity = AlertSeverity.ERROR) }
+                )
+
+                val paletteMode = state.settings.settingsPaletteMode
+                val quickEditAccent = resolveSettingsGroupColors(SettingsGroupId.QUICK_EDIT, paletteMode, isDark).accent
+                val autofillAccent = resolveSettingsGroupColors(SettingsGroupId.AUTOFILL, paletteMode, isDark).accent
+                val totpAccent = resolveSettingsGroupColors(SettingsGroupId.TOTP, paletteMode, isDark).accent
+                val dataMgmtAccent = resolveSettingsGroupColors(SettingsGroupId.DATA_MANAGEMENT, paletteMode, isDark).accent
 
                 Box(modifier = Modifier.fillMaxSize().zIndex(60f)) {
                 CryptoBackupDialogs(
                     state = state.cryptoDialog,
                     isDark = isDark,
+                    groupAccent = dataMgmtAccent,
                     onDismiss = viewModel::closeCryptoDialog,
-                    onExportConfirm = { pwd -> viewModel.exportBackupToDocuments(context, pwd, onRequestCreateExportFile) },
+                    onExportConfirm = { pwd, options ->
+                        viewModel.exportBackupToDocuments(context, pwd, options, onRequestCreateExportFile)
+                    },
                     onImportConfirm = viewModel::executeImportBackup,
                     onSmartImportUseDiscovered = { viewModel.loadDiscoveredBackupAndPromptPassword(context) },
                     onSmartImportManualPick = {
@@ -384,14 +655,83 @@ fun LaClaveRootScreen(
                     onSmartConvertParse = viewModel::parseSmartConvert,
                     onSmartConvertBack = { viewModel.openCryptoDialog(CryptoDialogMode.SMART_CONVERT) },
                     onSmartConvertCommit = viewModel::confirmSmartConvertAppend,
-                    onShowAlert = { msg -> viewModel.showAlert(msg) }
+                    onSensitivePasswordVisibleChanged = { visible ->
+                        onSensitiveVisibilityChanged("crypto_backup_pwd", visible)
+                    },
+                    onShowAlert = { msg -> viewModel.showAlert(msg, severity = AlertSeverity.ERROR) }
+                )
+
+                TotpExchangeDialogs(
+                    state = state.totpExchangeDialog,
+                    isDark = isDark,
+                    isAuthPassed = state.isAuthPassed,
+                    groupAccent = totpAccent,
+                    onDismiss = viewModel::closeTotpExchangeDialog,
+                    onExportConfirm = { isEncrypted, pwd ->
+                        viewModel.exportTotpToDocuments(context, isEncrypted, pwd) { suggestedName ->
+                            onRequestCreateTotpExportFile(suggestedName, isEncrypted)
+                        }
+                    },
+                    onPickFileForSource = { source ->
+                        if (source == com.jc.laclave.core.totp.TotpImportSource.GOOGLE_AUTH) {
+                            viewModel.openTotpGoogleQrImport()
+                        } else {
+                            viewModel.selectTotpImportSource(source)
+                            onRequestOpenTotpImportFile(source)
+                        }
+                    },
+                    onPickGoogleQrImage = {
+                        viewModel.selectTotpImportSource(com.jc.laclave.core.totp.TotpImportSource.GOOGLE_AUTH)
+                        onRequestOpenTotpImportFile(com.jc.laclave.core.totp.TotpImportSource.GOOGLE_AUTH)
+                    },
+                    onGoogleQrScanned = viewModel::handleGoogleQrScannedText,
+                    onBeforeCameraPermission = { viewModel.autoLock.isSystemIntentActive = true },
+                    onAfterCameraPermission = { viewModel.autoLock.isSystemIntentActive = false },
+                    onOpenPasteImport = viewModel::openTotpImportPaste,
+                    onBackToPicker = viewModel::openTotpImportPicker,
+                    onPasteImportConfirm = viewModel::handleTotpImportText,
+                    onSubmitImportPassword = viewModel::submitTotpImportPassword,
+                    onSensitivePasswordVisibleChanged = { visible ->
+                        onSensitiveVisibilityChanged("totp_exchange_pwd", visible)
+                    },
+                    onShowAlert = { msg -> viewModel.showAlert(msg, severity = AlertSeverity.ERROR) }
+                )
+
+                ThirdPartyImportDialog(
+                    state = state.thirdPartyImportDialog,
+                    isDark = isDark,
+                    groupAccent = dataMgmtAccent,
+                    onDismiss = viewModel::closeThirdPartyImportDialog,
+                    onPickFileForSource = { source ->
+                        viewModel.selectThirdPartyImportSource(source)
+                        onRequestOpenThirdPartyImportFile(source)
+                    },
+                    onBackToPicker = viewModel::backToThirdPartySourcePicker,
+                    onConfirmImport = viewModel::confirmThirdPartyImport,
+                    onPreviewVisibleChanged = { visible ->
+                        onSensitiveVisibilityChanged("third_party_import_preview", visible)
+                    }
+                )
+
+                OpenFormatExportDialog(
+                    isOpen = state.showOpenFormatExportDialog,
+                    isProcessing = state.isOpenFormatExportProcessing,
+                    exportableCount = state.notes.size,
+                    isDark = isDark,
+                    onDismiss = viewModel::closeOpenFormatExportDialog,
+                    onConfirmProceed = { format ->
+                        viewModel.requestOpenFormatExportAuth(
+                            format = format,
+                            onRequestBiometricReauth = onRequestOpenExportBiometric
+                        )
+                    }
                 )
 
                 AboutDialog(
                     isOpen = state.showAboutDialog,
                     isDark = isDark,
                     appVersion = appVersion,
-                    onShowAlert = { msg -> viewModel.showAlert(msg, isBottom = false) },
+                    onShowAlert = { msg -> viewModel.showAlert(msg, isBottom = false, severity = AlertSeverity.INFO) },
                     onBeforeExternalJump = { viewModel.autoLock.isSystemIntentActive = true },
                     onDismiss = { viewModel.setShowAboutDialog(false) }
                 )
@@ -399,7 +739,19 @@ fun LaClaveRootScreen(
                 AutofillGuideDialog(
                     isOpen = state.showAutofillGuideDialog,
                     isDark = isDark,
+                    groupAccent = autofillAccent,
                     onDismiss = { viewModel.setShowAutofillGuideDialog(false) }
+                )
+
+                TotpManagementDialog(
+                    isOpen = state.showTotpManagementDialog,
+                    isDark = isDark,
+                    notes = state.notes,
+                    importedTotps = state.importedTotps,
+                    groupAccent = totpAccent,
+                    onDeleteOne = viewModel::deleteManagedTotp,
+                    onClearAll = viewModel::clearAllManagedTotps,
+                    onDismiss = { viewModel.setShowTotpManagementDialog(false) }
                 )
 
                 VaultCategoryDialogs(
@@ -411,15 +763,15 @@ fun LaClaveRootScreen(
                     onSaveCategoryEdit = viewModel::saveCategoryEdit,
                     onDismissQuickMove = { viewModel.openQuickMoveCategory(null) },
                     onConfirmQuickMove = viewModel::moveNoteToCategory,
-                    onShowAlert = { msg -> viewModel.showAlert(msg) }
+                    onShowAlert = { msg -> viewModel.showAlert(msg, severity = AlertSeverity.ERROR) }
                 )
 
                 LaClaveConfirmDialog(
                     isDark = isDark,
                     visible = state.deleteConfirmNoteId != null,
-                    title = "确认删除此账号？",
-                    message = "此操作不可逆，删除后数据将无法找回。",
-                    confirmText = "确认删除",
+                    title = currentStrings.confirmDeleteNoteTitle,
+                    message = currentStrings.confirmDeleteNoteMessage,
+                    confirmText = currentStrings.confirmDeleteNoteAction,
                     confirmColor = adaptAccentColor(Color(0xFFA10022), isDark),
                     onDismiss = { viewModel.requestDeleteNote(null) },
                     onConfirm = viewModel::confirmDeleteNote
@@ -428,10 +780,10 @@ fun LaClaveRootScreen(
                 LaClaveConfirmDialog(
                     isDark = isDark,
                     visible = state.showColorReassignConfirm,
-                    title = "确认需要重分配颜色？",
-                    message = "将为仓库中已有分类重新分配随机色彩\n该操作后立即生效记忆！",
-                    confirmText = "确认执行",
-                    confirmColor = adaptAccentColor(Color(0xFF4DB6AC), isDark),
+                    title = currentStrings.confirmReassignColorsTitle,
+                    message = currentStrings.confirmReassignColorsMessage,
+                    confirmText = currentStrings.confirmReassignColorsAction,
+                    confirmColor = quickEditAccent,
                     onDismiss = { viewModel.setShowColorReassignConfirm(false) },
                     onConfirm = {
                         viewModel.setShowColorReassignConfirm(false)
@@ -448,9 +800,9 @@ fun LaClaveRootScreen(
                     visible = state.showBioDisableConfirm,
                     icon = Icons.Rounded.Fingerprint,
                     iconTint = adaptAccentColor(Color(0xFFFF3B30), isDark),
-                    title = "确认关闭生物识别？",
-                    message = "关闭后进入 App 仅可输入数字密码\n请确保您已牢记当前密码！",
-                    confirmText = "确认关闭",
+                    title = currentStrings.confirmDisableBioTitle,
+                    message = currentStrings.confirmDisableBioMessage,
+                    confirmText = currentStrings.confirmDisableBioAction,
                     confirmColor = adaptAccentColor(Color(0xFFFF3B30), isDark),
                     onDismiss = { viewModel.setShowBioDisableConfirm(false) },
                     onConfirm = viewModel::confirmDisableBiometric,
@@ -458,7 +810,7 @@ fun LaClaveRootScreen(
                         {
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                text = "⚠️ 当前仍为默认密码(1234)\n强烈建议更改！",
+                                text = currentStrings.pinDefaultHint,
                                 fontSize = LocalLaClaveDimens.current.textSm,
                                 fontWeight = LaClaveBoldWeight,
                                 color = adaptAccentColor(Color(0xFFFF9500), isDark),

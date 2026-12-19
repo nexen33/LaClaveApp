@@ -7,6 +7,8 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.jc.laclave.ui.i18n.AppStrings
+import com.jc.laclave.ui.i18n.AppStringsRegistry
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class BiometricHardwareType {
@@ -54,7 +56,8 @@ object BiometricAuthHelper {
         activity: FragmentActivity,
         onSuccess: () -> Unit,
         onFallbackToPin: () -> Unit,
-        subtitleOverride: String? = null
+        subtitleOverride: String? = null,
+        onCancel: (() -> Unit)? = null
     ) {
         if (!canAuthenticate(activity)) {
             onFallbackToPin()
@@ -71,7 +74,13 @@ object BiometricAuthHelper {
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 isPromptActive.set(false)
-                onFallbackToPin()
+                val isUserCancel = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                    errorCode == BiometricPrompt.ERROR_CANCELED
+                if (isUserCancel && onCancel != null) {
+                    onCancel()
+                } else {
+                    onFallbackToPin()
+                }
             }
 
             override fun onAuthenticationFailed() {
@@ -79,11 +88,12 @@ object BiometricAuthHelper {
             }
         }
 
-        val subtitle = subtitleOverride ?: resolveBiometricSubtitle(activity)
+        val s = AppStringsRegistry.current
+        val subtitle = subtitleOverride ?: resolveBiometricSubtitle(activity, s)
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("安全验证")
+            .setTitle(s.bioTitle)
             .setSubtitle(subtitle)
-            .setNegativeButtonText("使用密码")
+            .setNegativeButtonText(s.bioUsePin)
             .setAllowedAuthenticators(ALLOWED_AUTHENTICATORS)
             .build()
 
@@ -95,11 +105,11 @@ object BiometricAuthHelper {
         }
     }
 
-    private fun resolveBiometricSubtitle(context: Context): String {
+    private fun resolveBiometricSubtitle(context: Context, s: AppStrings): String {
         return when (resolveHardwareType(context)) {
-            BiometricHardwareType.FINGERPRINT -> "验证指纹以进入 La Clave"
-            BiometricHardwareType.FACE -> "验证面容以进入 La Clave"
-            BiometricHardwareType.NONE -> "请进行生物识别以进入 La Clave"
+            BiometricHardwareType.FINGERPRINT -> s.bioSubtitleFingerprint
+            BiometricHardwareType.FACE -> s.bioSubtitleFace
+            BiometricHardwareType.NONE -> s.bioSubtitleGeneric
         }
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,12 +55,16 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +86,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -89,6 +95,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -96,11 +103,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.jc.laclave.ui.i18n.LocalAppStrings
+import com.jc.laclave.ui.i18n.langTextFade
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
@@ -152,19 +162,19 @@ fun LaClaveSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    onDisabledClick: (() -> Unit)? = null
+    onDisabledClick: (() -> Unit)? = null,
+    preAdaptedColor: Boolean = false
 ) {
-    val resolvedActiveColor = adaptAccentColor(activeColor, isDark)
-    val trackColor by animateColorAsState(
-        targetValue = when {
-            !enabled -> if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFE5E5EA)
-            checked -> resolvedActiveColor
-            isDark -> MaterialTheme.colorScheme.surfaceContainerHighest
-            else -> Color(0xFFE5E5EA)
-        },
+    val view = LocalView.current
+    val resolvedActiveColor = if (preAdaptedColor) activeColor else adaptAccentColor(activeColor, isDark)
+    val offTrackColor = if (isDark) MaterialTheme.colorScheme.surfaceContainerHighest else Color(0xFFE5E5EA)
+    val disabledTrackColor = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFE5E5EA)
+    val checkedProgress by animateFloatAsState(
+        targetValue = if (checked && enabled) 1f else 0f,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "switch_track"
+        label = "switch_track_prog"
     )
+    val trackColor = if (!enabled) disabledTrackColor else lerp(offTrackColor, resolvedActiveColor, checkedProgress)
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 22.dp else 0.dp,
         animationSpec = tween(durationMillis = 220, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
@@ -181,7 +191,12 @@ fun LaClaveSwitch(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
-                if (enabled) onCheckedChange(!checked) else onDisabledClick?.invoke()
+                if (enabled) {
+                    LaClaveHaptics.tick(view)
+                    onCheckedChange(!checked)
+                } else {
+                    onDisabledClick?.invoke()
+                }
             }
             .padding(2.dp),
         contentAlignment = Alignment.CenterStart
@@ -215,9 +230,11 @@ fun LaClaveSegmentedControl(
     fontSize: TextUnit? = null,
     trackColor: Color = if (isDark) MaterialTheme.colorScheme.surfaceContainerLowest else Color(0xFFF5F5F5),
     thumbColor: Color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White,
-    borderColor: Color? = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+    borderColor: Color? = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA),
+    preAdaptedColor: Boolean = false
 ) {
     val dimens = LocalLaClaveDimens.current
+    val view = LocalView.current
     val resolvedFontSize = fontSize ?: dimens.textSm
     val hasSelection = selectedIndex in options.indices
     var lastValidIndex by remember { mutableIntStateOf(if (hasSelection) selectedIndex else 0) }
@@ -262,13 +279,14 @@ fun LaClaveSegmentedControl(
         Row(modifier = Modifier.fillMaxSize()) {
             options.forEachIndexed { idx, label ->
                 val isSelected = idx == selectedIndex
-                val resolvedActiveText = adaptAccentColor(activeTextColor, isDark)
+                val resolvedActiveText = if (preAdaptedColor) activeTextColor else adaptAccentColor(activeTextColor, isDark)
                 val inactiveText = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
-                val textColor by animateColorAsState(
-                    targetValue = if (isSelected) resolvedActiveText else inactiveText,
+                val selectProg by animateFloatAsState(
+                    targetValue = if (isSelected) 1f else 0f,
                     animationSpec = tween(200),
-                    label = "seg_text"
+                    label = "seg_text_prog"
                 )
+                val textColor = lerp(inactiveText, resolvedActiveText, selectProg)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -276,7 +294,12 @@ fun LaClaveSegmentedControl(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) { onSelect(idx) },
+                        ) {
+                            if (selectedIndex != idx) {
+                                LaClaveHaptics.tick(view)
+                            }
+                            onSelect(idx)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -284,7 +307,9 @@ fun LaClaveSegmentedControl(
                         fontSize = resolvedFontSize,
                         fontWeight = LaClaveBoldWeight,
                         color = textColor,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.langTextFade()
                     )
                 }
             }
@@ -317,6 +342,7 @@ fun LaClaveInputBox(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     internalScroll: Boolean = false,
+    externalScrollState: ScrollState? = null,
     verticalPadding: Dp = Dp.Unspecified,
     fixedSingleLineTextHeight: Dp = Dp.Unspecified,
     placeholderColor: Color? = null,
@@ -347,7 +373,7 @@ fun LaClaveInputBox(
     } else {
         Color(0xFF8E8E93)
     }
-    val scrollState = if (internalScroll) rememberScrollState() else null
+    val scrollState = if (internalScroll) (externalScrollState ?: rememberScrollState()) else null
     val stretchOverscroll = if (internalScroll) remember { Animatable(0f) } else null
     val scrollScope = if (internalScroll) rememberCoroutineScope() else null
     if (internalScroll && scrollState != null && stretchOverscroll != null) {
@@ -361,9 +387,13 @@ fun LaClaveInputBox(
         remember(scrollState) {
             object : NestedScrollConnection {
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    if (source == NestedScrollSource.UserInput && scrollState.maxValue > 0 && available.y != 0f) {
-                        val next = (stretchOverscroll.value + available.y * 0.35f).coerceIn(-160f, 160f)
-                        scrollScope.launch { stretchOverscroll.snapTo(next) }
+                    if (scrollState.maxValue > 0 && available.y != 0f) {
+                        if (source == NestedScrollSource.UserInput) {
+                            val next = (stretchOverscroll.value + available.y * 0.35f).coerceIn(-160f, 160f)
+                            scrollScope.launch { stretchOverscroll.snapTo(next) }
+                        }
+                        // 内部可滚动时消费垂直余量，防止溢出误触发外层表单整体滚动
+                        return Offset(0f, available.y)
                     }
                     return Offset.Zero
                 }
@@ -372,7 +402,11 @@ fun LaClaveInputBox(
                     if (stretchOverscroll.value != 0f) {
                         stretchOverscroll.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
                     }
-                    return Velocity.Zero
+                    return if (scrollState.maxValue > 0 && available.y != 0f) {
+                        Velocity(0f, available.y)
+                    } else {
+                        Velocity.Zero
+                    }
                 }
             }
         }
@@ -456,7 +490,7 @@ fun LaClaveInputBox(
             .then(if (fillBoundedHeight) Modifier.fillMaxHeight() else Modifier)
             .focusRequester(inputFocusRequester)
 
-        val renderDecoration: @Composable (@Composable () -> Unit) -> Unit = { innerTextField ->
+        val renderDecoration: @Composable (Boolean, @Composable () -> Unit) -> Unit = { isEmptyNow, innerTextField ->
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -485,7 +519,7 @@ fun LaClaveInputBox(
                     else -> Alignment.TopStart
                 }
             ) {
-                if (value.isEmpty()) {
+                if (isEmptyNow) {
                     Text(
                         text = placeholder,
                         fontSize = placeholderFontSize ?: resolvedFontSize,
@@ -509,10 +543,20 @@ fun LaClaveInputBox(
             val latestValue by rememberUpdatedState(value)
             val latestOnValueChange by rememberUpdatedState(onValueChange)
             LaunchedEffect(textFieldState) {
-                snapshotFlow { textFieldState.text.toString() }
-                    .collect { text ->
+                snapshotFlow { textFieldState.text.toString() to (textFieldState.composition != null) }
+                    .collect { (text, isComposing) ->
                         if (text != latestValue) {
                             latestOnValueChange(text)
+                            // 非拼音组词态下若外部受控校验拒绝了本次输入（value 未同步更新），下一帧立即回滚防脱节叠加
+                            if (!isComposing) {
+                                withFrameNanos { }
+                                if (textFieldState.composition == null &&
+                                    textFieldState.text.toString() == text &&
+                                    text != latestValue
+                                ) {
+                                    textFieldState.setTextAndPlaceCursorAtEnd(latestValue)
+                                }
+                            }
                         }
                     }
             }
@@ -551,7 +595,7 @@ fun LaClaveInputBox(
                     onKeyboardAction = bridgedActionHandler,
                     textStyle = resolvedTextStyle,
                     cursorBrush = resolvedCursorBrush,
-                    decorator = { innerTextField -> renderDecoration(innerTextField) },
+                    decorator = { innerTextField -> renderDecoration(textFieldState.text.isEmpty(), innerTextField) },
                     modifier = inputModifier
                 )
             } else {
@@ -563,7 +607,7 @@ fun LaClaveInputBox(
                     onKeyboardAction = bridgedActionHandler,
                     textStyle = resolvedTextStyle,
                     cursorBrush = resolvedCursorBrush,
-                    decorator = { innerTextField -> renderDecoration(innerTextField) },
+                    decorator = { innerTextField -> renderDecoration(textFieldState.text.isEmpty(), innerTextField) },
                     modifier = inputModifier
                 )
             }
@@ -578,7 +622,7 @@ fun LaClaveInputBox(
                 keyboardActions = keyboardActions,
                 textStyle = resolvedTextStyle,
                 cursorBrush = resolvedCursorBrush,
-                decorationBox = renderDecoration,
+                decorationBox = { innerTextField -> renderDecoration(value.isEmpty(), innerTextField) },
                 modifier = inputModifier
             )
         }
@@ -756,7 +800,7 @@ fun LaClaveConfirmDialog(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "取消",
+                    text = LocalAppStrings.current.cancel,
                     fontSize = dimens.textBase,
                     fontWeight = LaClaveBoldWeight,
                     color = mutedText
@@ -779,6 +823,123 @@ fun LaClaveConfirmDialog(
                     color = onAccentColor(isDark)
                 )
             }
+        }
+    }
+}
+
+/**
+ * 无缩放质感缓动复选框行：
+ * - 复选框底色与边框按 160ms 同色相缓动填充，对勾延迟 35ms 随 180ms 淡入
+ * - 标签通过隐藏粗体占位锁定最大宽度，细体与粗体双层交叉淡入淡出，彻底杜绝频闪与右侧排版挤压
+ * - 支持可选右侧固定细体必填标记（如 "✱"），不随勾选状态变化
+ */
+@Composable
+fun LaClaveSmoothCheckboxRow(
+    label: String,
+    checked: Boolean,
+    accentColor: Color,
+    onAccent: Color,
+    primaryText: Color,
+    mutedText: Color,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    spacing: Dp = 8.dp,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    trailingRequiredMark: String? = null
+) {
+    val dimens = LocalLaClaveDimens.current
+    val resolvedFontSize = if (fontSize == TextUnit.Unspecified) dimens.textSm else fontSize
+    val bgProg by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "smooth_cb_bg"
+    )
+    val fgProg by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = 180,
+            delayMillis = if (checked) 35 else 0,
+            easing = FastOutSlowInEasing
+        ),
+        label = "smooth_cb_fg"
+    )
+    val textProg by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "smooth_cb_text"
+    )
+
+    Row(
+        modifier = modifier
+            .alpha(if (enabled) 1f else 0.55f)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = enabled,
+                onClick = onToggle
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(accentColor.copy(alpha = bgProg))
+                .border(
+                    width = 1.5.dp,
+                    color = lerp(mutedText, accentColor, bgProg),
+                    shape = RoundedCornerShape(5.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (fgProg > 0.01f) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = onAccent.copy(alpha = fgProg),
+                    modifier = Modifier.size(12.5.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(spacing))
+        Box(contentAlignment = Alignment.CenterStart) {
+            // 隐藏粗体占位锁定最大宽度，避免细体与粗体切换时挤压相邻元素
+            Text(
+                text = label,
+                fontSize = resolvedFontSize,
+                fontWeight = LaClaveBoldWeight,
+                color = Color.Transparent,
+                maxLines = 1
+            )
+            if (textProg < 0.99f) {
+                Text(
+                    text = label,
+                    fontSize = resolvedFontSize,
+                    fontWeight = FontWeight.Normal,
+                    color = mutedText.copy(alpha = (1f - textProg).coerceIn(0f, 1f)),
+                    maxLines = 1
+                )
+            }
+            if (textProg > 0.01f) {
+                Text(
+                    text = label,
+                    fontSize = resolvedFontSize,
+                    fontWeight = LaClaveBoldWeight,
+                    color = primaryText.copy(alpha = textProg.coerceIn(0f, 1f)),
+                    maxLines = 1
+                )
+            }
+        }
+        if (!trailingRequiredMark.isNullOrEmpty()) {
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = trailingRequiredMark,
+                fontSize = resolvedFontSize,
+                fontWeight = FontWeight.Normal,
+                color = mutedText,
+                maxLines = 1
+            )
         }
     }
 }

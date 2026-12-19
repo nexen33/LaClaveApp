@@ -20,6 +20,7 @@ import com.jc.laclave.core.crypto.AesGcmCipher
 import com.jc.laclave.core.crypto.KeystoreEnvelopeManager
 import com.jc.laclave.core.security.LockoutStateMachine
 import com.jc.laclave.data.db.VaultCryptoMapper
+import com.jc.laclave.ui.i18n.AppStringsRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,8 +37,15 @@ class LaClaveAutofillService : AutofillService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
+        const val ACTION_FILL_TOTP = "com.jc.laclave.action.AUTOFILL_FILL_TOTP"
+        const val EXTRA_TOTP_ONLY = "extra_totp_only"
         private val probeRateLimiter = AutofillProbeRateLimiter(windowMs = 10_000L, maxProbes = 30)
     }
+
+    private data class AutofillProbeResult(
+        val hasConfiguredMatch: Boolean,
+        val hasTotpMatch: Boolean
+    )
 
     override fun onFillRequest(
         request: FillRequest,
@@ -60,11 +68,13 @@ class LaClaveAutofillService : AutofillService() {
                     return@launch
                 }
 
-                val fillableIds = listOfNotNull(
-                    parsed.usernameAutofillId,
-                    parsed.passwordAutofillId,
-                    parsed.newPasswordAutofillId
-                ).distinct().toTypedArray()
+                val fillableIds = (
+                    listOfNotNull(
+                        parsed.usernameAutofillId,
+                        parsed.passwordAutofillId,
+                        parsed.newPasswordAutofillId
+                    ) + parsed.otpAutofillIds
+                    ).distinct().toTypedArray()
 
                 if (fillableIds.isEmpty()) {
                     if (completed.compareAndSet(false, true)) callback.onSuccess(null)
@@ -73,6 +83,48 @@ class LaClaveAutofillService : AutofillService() {
 
                 val app = LaClaveApp.from(this@LaClaveAutofillService)
                 val settings = app.prefsRepo.getSettingsSnapshot()
+                val isOtpOnly = parsed.isOtpOnlyForm
+                val probe = probeTarget(app, target, checkTotp = isOtpOnly)
+
+                if (isOtpOnly) {
+                    if (!probe.hasTotpMatch) {
+                        if (completed.compareAndSet(false, true)) callback.onSuccess(null)
+                        return@launch
+                    }
+                    val authIntent = Intent(this@LaClaveAutofillService, AutofillAuthActivity::class.java)
+                        .setAction(ACTION_FILL_TOTP)
+                        .putExtra(EXTRA_TOTP_ONLY, true)
+                    val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        PendingIntent.FLAG_MUTABLE
+                    } else 0
+                    val authPendingIntent = PendingIntent.getActivity(
+                        this@LaClaveAutofillService,
+                        AutofillRequestCodeGenerator.nextRequestCode(),
+                        authIntent,
+                        PendingIntent.FLAG_CANCEL_CURRENT or mutabilityFlag
+                    )
+                    val inlineRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        request.inlineSuggestionsRequest
+                    } else null
+                    val s = AppStringsRegistry.ensureLoaded(this@LaClaveAutofillService)
+                    val response = AutofillPresentationFactory.buildAuthFillResponse(
+                        context = this@LaClaveAutofillService,
+                        fillableIds = fillableIds,
+                        authIntentSender = authPendingIntent.intentSender,
+                        inlineRequest = inlineRequest,
+                        inlineEnabled = settings.autofillInlineEnabled,
+                        saveInfo = null,
+                        inlineTitle = s.afInlineTotpTitle,
+                        dropdownTitle = s.afDropdownTotpTitle,
+                        dropdownSubtitle = s.afDropdownTotpSubtitle,
+                        isTotpOnly = true
+                    )
+                    if (completed.compareAndSet(false, true)) {
+                        callback.onSuccess(response)
+                    }
+                    return@launch
+                }
+
                 val sourceLabel = when (target) {
                     is ParsedAutofillTarget.Web -> target.normalized.host
                     is ParsedAutofillTarget.App -> runCatching {
@@ -94,9 +146,8 @@ class LaClaveAutofillService : AutofillService() {
                     )
                 )
 
-                val hasConfiguredMatch = probeHasConfiguredMatch(app, target)
                 val promptStrategy = AutofillResolutionPolicy.resolveAuthPrompt(
-                    hasConfiguredMatch = hasConfiguredMatch,
+                    hasConfiguredMatch = probe.hasConfiguredMatch,
                     onlyBoundEnabled = settings.autofillOnlyBoundEnabled
                 )
 
@@ -151,9 +202,13 @@ class LaClaveAutofillService : AutofillService() {
     /**
      * 锁定态四重防线存在性探测：
      * 1. 安全锁定短路；2. 10s/30次抗预言机节流；
-     * 3. 盲索引优先查询且零接触主表密文列；4. 局部 DEK 用后即焚（finally 物理清零），对外仅收敛为单个布尔值。
+     * 3. 盲索引优先查询且零接触主表密文列；4. 单次解包局部 DEK 并在 finally 物理清零，对外仅收敛为布尔状态。
      */
-    private suspend fun probeHasConfiguredMatch(app: LaClaveApp, target: ParsedAutofillTarget): Boolean {
+    private suspend fun probeTarget(
+        app: LaClaveApp,
+        target: ParsedAutofillTarget,
+        checkTotp: Boolean
+    ): AutofillProbeResult {
         val bootCount = runCatching {
             Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, 0)
         }.getOrDefault(0)
@@ -162,10 +217,10 @@ class LaClaveAutofillService : AutofillService() {
             elapsedRealtimeMs = SystemClock.elapsedRealtime(),
             bootCount = bootCount
         )
-        if (lockStatus.isLocked) return false
-        if (!probeRateLimiter.tryAcquire()) return false
+        if (lockStatus.isLocked) return AutofillProbeResult(hasConfiguredMatch = false, hasTotpMatch = false)
+        if (!probeRateLimiter.tryAcquire()) return AutofillProbeResult(hasConfiguredMatch = false, hasTotpMatch = false)
 
-        val wrap = app.prefsRepo.getKeyWrap() ?: return false
+        val wrap = app.prefsRepo.getKeyWrap() ?: return AutofillProbeResult(hasConfiguredMatch = false, hasTotpMatch = false)
         val uriDao = app.database.vaultEntryUriDao()
         var ephemeralDek: ByteArray? = null
         return try {
@@ -173,8 +228,12 @@ class LaClaveAutofillService : AutofillService() {
             val dek = checkNotNull(ephemeralDek)
             when (target) {
                 is ParsedAutofillTarget.App -> {
-                    val hash = VaultCryptoMapper.computeUriHash(dek, target.canonicalUri)
-                    uriDao.existsActiveByUriHashes(listOf(hash))
+                    val hashes = listOf(VaultCryptoMapper.computeUriHash(dek, target.canonicalUri))
+                    val configured = uriDao.existsActiveByUriHashes(hashes)
+                    val totpMatched = if (checkTotp && configured) {
+                        uriDao.existsActiveTotpByUriHashes(hashes)
+                    } else false
+                    AutofillProbeResult(hasConfiguredMatch = configured, hasTotpMatch = totpMatched)
                 }
                 is ParsedAutofillTarget.Web -> {
                     val baseDomain = target.normalized.baseDomain
@@ -185,31 +244,44 @@ class LaClaveAutofillService : AutofillService() {
                         }
                     }
                     val hashes = candidates.map { VaultCryptoMapper.computeUriHash(dek, it) }
-                    if (uriDao.existsActiveByUriHashes(hashes)) {
+                    val configured = if (uriDao.existsActiveByUriHashes(hashes)) {
                         true
                     } else if (baseDomain != null) {
-                        val activeWebValues = uriDao.getActiveWebUriValues()
-                        var matchedSibling = false
-                        for (cipherUri in activeWebValues) {
-                            val plainUri = runCatching { VaultCryptoMapper.decryptField(dek, cipherUri) }.getOrNull()
-                                ?: continue
-                            val boundBase = UriNormalizer.normalizeWebUri(plainUri)?.baseDomain
-                            if (boundBase == baseDomain) {
-                                matchedSibling = true
-                                break
-                            }
-                        }
-                        matchedSibling
+                        hasSiblingWebMatch(uriDao.getActiveWebUriValues(), baseDomain, dek)
                     } else {
                         false
                     }
+                    val totpMatched = if (checkTotp && configured) {
+                        if (uriDao.existsActiveTotpByUriHashes(hashes)) {
+                            true
+                        } else if (baseDomain != null) {
+                            hasSiblingWebMatch(uriDao.getActiveWebUriValuesWithTotp(), baseDomain, dek)
+                        } else {
+                            false
+                        }
+                    } else false
+                    AutofillProbeResult(hasConfiguredMatch = configured, hasTotpMatch = totpMatched)
                 }
             }
         } catch (_: Exception) {
-            false
+            AutofillProbeResult(hasConfiguredMatch = false, hasTotpMatch = false)
         } finally {
             AesGcmCipher.wipe(ephemeralDek)
         }
+    }
+
+    private fun hasSiblingWebMatch(
+        encryptedUriValues: List<String>,
+        baseDomain: String,
+        dek: ByteArray
+    ): Boolean {
+        for (cipherUri in encryptedUriValues) {
+            val plainUri = runCatching { VaultCryptoMapper.decryptField(dek, cipherUri) }.getOrNull()
+                ?: continue
+            val boundBase = UriNormalizer.normalizeWebUri(plainUri)?.baseDomain
+            if (boundBase == baseDomain) return true
+        }
+        return false
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {

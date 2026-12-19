@@ -82,6 +82,7 @@ internal fun AutofillPickerOverlay(
     rememberBinding: Boolean,
     isSubmitting: Boolean,
     visible: Boolean = true,
+    isTotpOnlyMode: Boolean = false,
     onQueryChange: (String) -> Unit,
     onToggleRemember: (Boolean) -> Unit,
     onSelectNote: (PassNoteDto) -> Unit,
@@ -154,9 +155,10 @@ internal fun AutofillPickerOverlay(
                             modifier = Modifier.size(dimens.iconBase)
                         )
                         Spacer(Modifier.width(10.dp))
+                        val s = com.jc.laclave.ui.i18n.LocalAppStrings.current
                         Column {
                             Text(
-                                text = "选择填充账号",
+                                text = if (isTotpOnlyMode) s.afPickerTitleTotp else s.afPickerTitleFill,
                                 fontSize = dimens.textLg,
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -181,7 +183,7 @@ internal fun AutofillPickerOverlay(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭",
+                            contentDescription = com.jc.laclave.ui.i18n.LocalAppStrings.current.close,
                             tint = mutedColor,
                             modifier = Modifier.size(dimens.iconSm)
                         )
@@ -206,7 +208,7 @@ internal fun AutofillPickerOverlay(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "当前网页未加密 (HTTP)，存在泄露风险，请谨慎确认",
+                            text = com.jc.laclave.ui.i18n.LocalAppStrings.current.afPickerHttpWarning,
                             fontSize = dimens.textXs,
                             fontWeight = LaClaveBoldWeight,
                             color = errorAccent
@@ -216,10 +218,11 @@ internal fun AutofillPickerOverlay(
 
                 Spacer(Modifier.height(12.dp))
 
+                val s = com.jc.laclave.ui.i18n.LocalAppStrings.current
                 LaClaveInputBox(
                     value = searchQuery,
                     onValueChange = onQueryChange,
-                    placeholder = "搜索标题或账号...",
+                    placeholder = s.afPickerSearchPlaceholder,
                     isDark = isDark,
                     minHeight = 44.dp,
                     cornerRadius = 14.dp,
@@ -238,7 +241,7 @@ internal fun AutofillPickerOverlay(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "清空搜索",
+                                    contentDescription = s.cdClearSearch,
                                     tint = mutedColor,
                                     modifier = Modifier.size(13.dp)
                                 )
@@ -256,14 +259,14 @@ internal fun AutofillPickerOverlay(
 
                 val hasTrusted = trustedMatches.isNotEmpty()
                 val fallbackList = if (unverifiedSuggestions.isNotEmpty()) unverifiedSuggestions else remainingNotes
-                val fallbackLabel = if (unverifiedSuggestions.isNotEmpty()) "推荐结果" else "全部密码本账号"
+                val fallbackLabel = if (unverifiedSuggestions.isNotEmpty()) s.autofillRecommended else s.afPickerAllAccounts
                 val hasFallback = fallbackList.isNotEmpty()
-                val activeHeaderTitle by remember(hasTrusted, hasFallback, trustedMatches.size, fallbackLabel) {
+                val activeHeaderTitle by remember(hasTrusted, hasFallback, trustedMatches.size, fallbackLabel, s) {
                     derivedStateOf {
                         when {
                             hasTrusted && hasFallback ->
-                                if (listState.firstVisibleItemIndex < trustedMatches.size) "已绑定匹配" else fallbackLabel
-                            hasTrusted -> "已绑定匹配"
+                                if (listState.firstVisibleItemIndex < trustedMatches.size) s.afPickerBoundMatches else fallbackLabel
+                            hasTrusted -> s.afPickerBoundMatches
                             hasFallback -> fallbackLabel
                             else -> null
                         }
@@ -303,7 +306,7 @@ internal fun AutofillPickerOverlay(
                         if (debouncedQuery.isNotBlank()) {
                             if (searchResults.isEmpty()) {
                                 item("empty_search") {
-                                    PickerEmptyMessage("未搜索到匹配账号", mutedColor, dimens.textSm)
+                                    PickerEmptyMessage(s.afPickerNoSearchMatch, mutedColor, dimens.textSm)
                                 }
                             } else {
                                 items(searchResults, key = { "search_${it.id}" }) { note ->
@@ -311,7 +314,7 @@ internal fun AutofillPickerOverlay(
                                         note = note,
                                         isDark = isDark,
                                         borderColor = borderColor,
-                                        badgeLabel = if (note.id in matchedIds) "已绑定" else null,
+                                        badgeLabel = if (note.id in matchedIds) s.totpBoundBadge else null,
                                         enabled = !isSubmitting,
                                         onClick = { onSelectNote(note) }
                                     )
@@ -324,7 +327,7 @@ internal fun AutofillPickerOverlay(
                                         note = match.note,
                                         isDark = isDark,
                                         borderColor = borderColor,
-                                        badgeLabel = if (match.requiresHttpWarning) "HTTP 降级" else "已绑定",
+                                        badgeLabel = if (match.requiresHttpWarning) s.afPickerHttpDowngradeBadge else s.totpBoundBadge,
                                         isWarningBadge = match.requiresHttpWarning,
                                         enabled = !isSubmitting,
                                         onClick = { onSelectNote(match.note) }
@@ -345,7 +348,11 @@ internal fun AutofillPickerOverlay(
                                 }
                             } else if (!hasTrusted) {
                                 item("empty_vault") {
-                                    PickerEmptyMessage("密码本暂无可用账号", mutedColor, dimens.textSm)
+                                    PickerEmptyMessage(
+                                        text = if (isTotpOnlyMode) s.afPickerEmptyTotp else s.afPickerEmptyAccounts,
+                                        color = mutedColor,
+                                        fontSize = dimens.textSm
+                                    )
                                 }
                             }
                         }
@@ -372,7 +379,7 @@ internal fun AutofillPickerOverlay(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "自动记忆此应用/网址关联",
+                                text = s.afPickerAutoLearnLabel,
                                 fontSize = dimens.textSm,
                                 fontWeight = LaClaveBoldWeight,
                                 color = MaterialTheme.colorScheme.onSurface

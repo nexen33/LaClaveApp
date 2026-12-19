@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.jc.laclave.core.autofill.ParsedAutofillTarget
 import com.jc.laclave.ui.components.LaClaveInputBox
 import com.jc.laclave.ui.components.jellyClickable
+import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
 import com.jc.laclave.ui.theme.adaptAccentColor
@@ -65,6 +66,7 @@ internal fun AutofillSaveConfirmOverlay(
     onDismiss: () -> Unit
 ) {
     val dimens = LocalLaClaveDimens.current
+    val strings = LocalAppStrings.current
     val sheetBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White
     val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
     val isUpdate = decision is AutofillSaveDecision.UpdateExisting
@@ -109,13 +111,13 @@ internal fun AutofillSaveConfirmOverlay(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isUpdate) "更新已有账号密码" else "保存新账号至 La Clave",
+                            text = if (isUpdate) strings.afSaveTitleUpdate else strings.afSaveTitleNew,
                             fontSize = dimens.textLg,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (isHttpInsecure) "$targetDisplay（HTTP 未自动绑定）" else "关联：$targetDisplay",
+                            text = if (isHttpInsecure) strings.afSaveTargetHttp(targetDisplay) else strings.afSaveTargetBound(targetDisplay),
                             fontSize = dimens.textXs,
                             color = if (isHttpInsecure) adaptAccentColor(Color(0xFFFF9500), isDark) else mutedColor,
                             maxLines = 1,
@@ -133,7 +135,7 @@ internal fun AutofillSaveConfirmOverlay(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭",
+                            contentDescription = strings.close,
                             tint = mutedColor,
                             modifier = Modifier.size(dimens.iconSm)
                         )
@@ -141,11 +143,11 @@ internal fun AutofillSaveConfirmOverlay(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("账号标题", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
+                    Text(strings.editorFieldTitle, fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
                     LaClaveInputBox(
                         value = titleInput,
                         onValueChange = onTitleChange,
-                        placeholder = "输入标题",
+                        placeholder = strings.afSaveTitlePlaceholder,
                         isDark = isDark,
                         minHeight = 44.dp,
                         cornerRadius = 14.dp
@@ -153,11 +155,11 @@ internal fun AutofillSaveConfirmOverlay(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("账号", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
+                    Text(strings.editorFieldAccount, fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
                     LaClaveInputBox(
                         value = accountInput,
                         onValueChange = onAccountChange,
-                        placeholder = "账号 / 邮箱 / 手机号",
+                        placeholder = strings.editorFieldAccountPlaceholder,
                         isDark = isDark,
                         minHeight = 44.dp,
                         cornerRadius = 14.dp
@@ -166,11 +168,11 @@ internal fun AutofillSaveConfirmOverlay(
 
                 if (requiresManualPassword) {
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("密码", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
+                        Text(strings.editorFieldPassword, fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
                         LaClaveInputBox(
                             value = manualPasswordInput,
                             onValueChange = onManualPasswordChange,
-                            placeholder = "仅识别到密文，请在此手动输入密码",
+                            placeholder = strings.afSaveMaskedPwdPlaceholder,
                             placeholderColor = adaptAccentColor(Color(0xFFFF9500), isDark),
                             placeholderFontSize = dimens.textSm,
                             isDark = isDark,
@@ -191,7 +193,7 @@ internal fun AutofillSaveConfirmOverlay(
                                 ) {
                                     Icon(
                                         imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                        contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                                        contentDescription = if (showPassword) strings.cdHidePassword else strings.cdShowPassword,
                                         tint = mutedColor,
                                         modifier = Modifier.size(dimens.iconSm)
                                     )
@@ -210,7 +212,7 @@ internal fun AutofillSaveConfirmOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text("密码", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
+                            Text(strings.editorFieldPassword, fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = if (showPassword) passwordPreview else "•".repeat(passwordLength.coerceIn(6, 16)),
@@ -232,7 +234,7 @@ internal fun AutofillSaveConfirmOverlay(
                         ) {
                             Icon(
                                 imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                                contentDescription = if (showPassword) strings.cdHidePassword else strings.cdShowPassword,
                                 tint = mutedColor,
                                 modifier = Modifier.size(dimens.iconSm)
                             )
@@ -254,7 +256,7 @@ internal fun AutofillSaveConfirmOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "暂不保存",
+                            text = strings.afSaveNotNow,
                             fontSize = dimens.textBase,
                             fontWeight = LaClaveBoldWeight,
                             color = MaterialTheme.colorScheme.onSurface
@@ -270,7 +272,7 @@ internal fun AutofillSaveConfirmOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (isUpdate) "确认更新" else "确认保存",
+                            text = if (isUpdate) strings.afSaveConfirmUpdate else strings.editorConfirmSave,
                             fontSize = dimens.textBase,
                             fontWeight = LaClaveBoldWeight,
                             color = onAccentColor(isDark)

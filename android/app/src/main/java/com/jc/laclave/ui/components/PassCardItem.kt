@@ -1,6 +1,7 @@
 package com.jc.laclave.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -16,12 +17,15 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -35,24 +39,35 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.totp.TotpGenerator
+import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
+import com.jc.laclave.ui.theme.adaptAccentColor
 import com.jc.laclave.ui.theme.onAccentColor
 import com.jc.laclave.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
@@ -72,6 +87,7 @@ fun PassCardItem(
     onCopyAccount: (String) -> Unit,
     onCopyPassword: (String) -> Unit,
     onCopyExtraLine: (String) -> Unit,
+    onCopyTotp: (String, Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -123,6 +139,7 @@ fun PassCardItem(
         color = if (isDark) MaterialTheme.colorScheme.surface.copy(alpha = 0.98f) else Color(0xFAFFFFFF),
         shadowElevation = if (isExpanded) 12.dp else 3.dp
     ) {
+        val s = LocalAppStrings.current
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -153,7 +170,15 @@ fun PassCardItem(
                     if (note.uris.isNotEmpty()) {
                         Icon(
                             imageVector = Icons.Rounded.Link,
-                            contentDescription = "已配置自动填充",
+                            contentDescription = s.cdAutofillConfigured,
+                            tint = catColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    if (!note.totpUri.isNullOrBlank()) {
+                        Icon(
+                            imageVector = TotpBadgeIcon,
+                            contentDescription = s.cdTotpConfigured,
                             tint = catColor.copy(alpha = 0.85f),
                             modifier = Modifier.size(15.dp)
                         )
@@ -189,7 +214,7 @@ fun PassCardItem(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 15.dp)) {
-                            Text("账号", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
+                            Text(s.cardLabelAccount, fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = note.account,
@@ -203,7 +228,7 @@ fun PassCardItem(
                             bg = btnBg,
                             iconTint = catColor,
                             icon = Icons.Rounded.ContentCopy,
-                            contentDescription = "复制账号",
+                            contentDescription = s.cdCopyAccount,
                             onClick = { onCopyAccount(note.account) }
                         )
                     }
@@ -219,7 +244,7 @@ fun PassCardItem(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 15.dp)) {
-                            Text("密码", fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
+                            Text(s.cardLabelPassword, fontSize = dimens.textXs, fontWeight = LaClaveBoldWeight, color = mutedColor)
                             Spacer(modifier = Modifier.height(1.dp))
                             AnimatedContent(
                                 targetState = isPasswordVisible,
@@ -243,7 +268,7 @@ fun PassCardItem(
                                     bg = btnBg,
                                     iconTint = catColor,
                                     icon = Icons.Rounded.ContentCopy,
-                                    contentDescription = "复制密码",
+                                    contentDescription = s.cdCopyPassword,
                                     onClick = { onCopyPassword(pwd) }
                                 )
                             }
@@ -251,8 +276,110 @@ fun PassCardItem(
                                 bg = btnBg,
                                 iconTint = MaterialTheme.colorScheme.onSurface,
                                 icon = if (isPasswordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (isPasswordVisible) "隐藏密码" else "显示密码",
+                                contentDescription = if (isPasswordVisible) s.cdHidePassword else s.cdShowPassword,
                                 onClick = onTogglePasswordVisibility
+                            )
+                        }
+                    }
+
+                    // TOTP 实时验证码行：右侧「6 位码 + 进度条」自然紧凑排列，左侧主题色 TotpBadgeIcon 1:1 实测等高并对齐账号/密码组视觉体量
+                    if (!note.totpUri.isNullOrBlank()) {
+                        val totpSnapshot = rememberTotpSnapshot(note.totpUri)
+                        val isExpiring = totpSnapshot != null &&
+                            TotpGenerator.isExpiringSoon(totpSnapshot.remainingSeconds)
+                        val warnColor = adaptAccentColor(Color(0xFFFF3B30), isDark)
+                        val codeColor by animateColorAsState(
+                            targetValue = if (isExpiring) warnColor else MaterialTheme.colorScheme.onSurface,
+                            animationSpec = tween(220),
+                            label = "card_totp_code_color"
+                        )
+                        val barColor by animateColorAsState(
+                            targetValue = if (isExpiring) warnColor else catColor,
+                            animationSpec = tween(220),
+                            label = "card_totp_bar_color"
+                        )
+                        val trackColor = if (isDark) {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        } else {
+                            Color(0xFFE5E5EA)
+                        }
+                        val steppedProgress = rememberSteppedTotpProgress(totpSnapshot, note.totpUri)
+                        var totpRightHeightPx by remember { mutableIntStateOf(0) }
+                        val fallbackTotpHeightDp = with(density) { (dimens.textBase * 1.25f).toDp() } + 7.dp
+                        val totpIconSizeDp = (if (totpRightHeightPx > 0) {
+                            with(density) { totpRightHeightPx.toDp() }
+                        } else {
+                            fallbackTotpHeightDp
+                        }).coerceIn(22.dp, 32.dp)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(slotBg)
+                                .padding(start = 14.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = TotpBadgeIcon,
+                                    contentDescription = s.cdTotpConfigured,
+                                    tint = catColor,
+                                    modifier = Modifier.size(totpIconSizeDp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .width(IntrinsicSize.Max)
+                                        .onSizeChanged { if (it.height > 0) totpRightHeightPx = it.height }
+                                ) {
+                                    Text(
+                                        text = totpSnapshot?.let { TotpGenerator.formatCode(it.code) } ?: "--- ---",
+                                        fontSize = dimens.textBase,
+                                        fontWeight = LaClaveBoldWeight,
+                                        fontFamily = FontFamily.Monospace,
+                                        letterSpacing = 2.sp,
+                                        lineHeight = dimens.textBase * 1.25f,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        color = codeColor,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(3.dp)
+                                            .clip(RoundedCornerShape(1.5.dp))
+                                            .background(trackColor)
+                                            .drawBehind {
+                                                val p = steppedProgress.value.coerceIn(0f, 1f)
+                                                if (p > 0f) {
+                                                    drawRoundRect(
+                                                        color = barColor,
+                                                        size = Size(size.width * p, size.height),
+                                                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                                                    )
+                                                }
+                                            }
+                                    )
+                                }
+                            }
+                            SquareIconAction(
+                                bg = btnBg,
+                                iconTint = catColor,
+                                icon = Icons.Rounded.ContentCopy,
+                                contentDescription = s.cdCopyTotp,
+                                onClick = {
+                                    totpSnapshot?.let { snap ->
+                                        onCopyTotp(snap.code, snap.totalPeriodSeconds)
+                                    }
+                                }
                             )
                         }
                     }
@@ -268,7 +395,7 @@ fun PassCardItem(
                     if (extraLines.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "附加信息",
+                                text = s.cardLabelExtra,
                                 fontSize = dimens.textXs,
                                 fontWeight = LaClaveBoldWeight,
                                 color = mutedColor,
@@ -300,7 +427,7 @@ fun PassCardItem(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.ContentCopy,
-                                            contentDescription = "复制附加信息",
+                                            contentDescription = s.cdCopyExtraLine,
                                             tint = catColor,
                                             modifier = Modifier.size(13.3.dp)
                                         )

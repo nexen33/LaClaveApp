@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AssignmentReturned
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.Key
@@ -52,9 +54,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.jc.laclave.core.crypto.BackupExportOptions
+import com.jc.laclave.core.crypto.BackupTotpExportScope
 import com.jc.laclave.ui.components.LaClaveInputBox
 import com.jc.laclave.ui.components.LaClaveModalContainer
+import com.jc.laclave.ui.components.LaClaveSmoothCheckboxRow
 import com.jc.laclave.ui.components.jellyClickable
+import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.state.CryptoDialogMode
 import com.jc.laclave.ui.state.CryptoDialogState
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
@@ -66,14 +72,16 @@ import com.jc.laclave.ui.theme.onAccentColor
 fun CryptoBackupDialogs(
     state: CryptoDialogState,
     isDark: Boolean,
+    groupAccent: Color? = null,
     onDismiss: () -> Unit,
-    onExportConfirm: (String) -> Unit,
+    onExportConfirm: (String, BackupExportOptions) -> Unit,
     onImportConfirm: (String) -> Unit,
     onSmartImportUseDiscovered: () -> Unit,
     onSmartImportManualPick: () -> Unit,
     onSmartConvertParse: (String) -> Unit,
     onSmartConvertBack: () -> Unit,
     onSmartConvertCommit: () -> Unit,
+    onSensitivePasswordVisibleChanged: (Boolean) -> Unit = {},
     onShowAlert: (String) -> Unit
 ) {
     var latchedState by remember { mutableStateOf(state) }
@@ -90,13 +98,25 @@ fun CryptoBackupDialogs(
     var pwdConfirm by remember(openSessionId, displayState.mode) { mutableStateOf("") }
     var showPwd by remember(openSessionId, displayState.mode) { mutableStateOf(false) }
     var showPwdConfirm by remember(openSessionId, displayState.mode) { mutableStateOf(false) }
+    var includeAutofill by remember(openSessionId, displayState.mode) { mutableStateOf(true) }
+    var totpScope by remember(openSessionId, displayState.mode) { mutableStateOf(BackupTotpExportScope.ALL) }
     var smartText by remember(openSessionId) { mutableStateOf("") }
+
+    val hasVisibleBackupPwd = state.isOpen &&
+        ((showPwd && pwdInput.isNotEmpty()) || (showPwdConfirm && pwdConfirm.isNotEmpty()))
+    LaunchedEffect(hasVisibleBackupPwd) {
+        onSensitivePasswordVisibleChanged(hasVisibleBackupPwd)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onSensitivePasswordVisibleChanged(false) }
+    }
 
     val topOffset = when (displayState.mode) {
         CryptoDialogMode.SMART_CONVERT -> 0.10f
         CryptoDialogMode.SMART_CONVERT_CONFIRM -> 0.20f
         CryptoDialogMode.SMART_IMPORT -> 0.25f
-        CryptoDialogMode.EXPORT, CryptoDialogMode.IMPORT -> 0.22f
+        CryptoDialogMode.EXPORT -> 0.15f
+        CryptoDialogMode.IMPORT -> 0.22f
     }
 
     LaClaveModalContainer(
@@ -117,10 +137,10 @@ fun CryptoBackupDialogs(
         val mutedText = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
         val cancelBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFE5E5EA)
         val onAccent = onAccentColor(isDark)
-        val smartConvertTint = adaptAccentColor(Color(0xFFFF8A65), isDark)
+        val smartConvertTint = groupAccent ?: adaptAccentColor(Color(0xFFFF8A65), isDark)
         val successTint = adaptAccentColor(Color(0xFF34C759), isDark)
         val warnTint = adaptAccentColor(Color(0xFFFF9500), isDark)
-        val importTint = adaptAccentColor(Color(0xFFAF52DE), isDark)
+        val importTint = groupAccent ?: adaptAccentColor(Color(0xFFAF52DE), isDark)
 
         AnimatedContent(
             targetState = displayState.mode,
@@ -148,14 +168,21 @@ fun CryptoBackupDialogs(
                         modifier = Modifier.size(dimens.iconXl)
                     )
                     Spacer(Modifier.height(10.dp))
-                    Text("智能转换导入", fontSize = dimens.textXl, fontWeight = LaClaveBoldWeight, color = primaryText)
+                    val s = LocalAppStrings.current
+                    Text(s.smartConvertTitle, fontSize = dimens.textXl, fontWeight = LaClaveBoldWeight, color = primaryText)
                     Spacer(Modifier.height(5.dp))
-                    Text("支持段落式导入 (标题/账号/密码/备注)", fontSize = dimens.textSm, color = mutedText)
+                    Text(
+                        text = s.smartConvertSubtitle,
+                        fontSize = dimens.textSm,
+                        color = mutedText,
+                        textAlign = TextAlign.Center
+                    )
                 }
+                val s = LocalAppStrings.current
                 LaClaveInputBox(
                     value = smartText,
                     onValueChange = { smartText = it },
-                    placeholder = "标题1\n(账号:)xxx\n(密码:)xxx\n(附加信息们)\n\n标题2\n...\n(段落间需空行，仅支持追加导入)",
+                    placeholder = s.smartConvertPlaceholder,
                     isDark = isDark,
                     singleLine = false,
                     autoFocus = state.isOpen,
@@ -168,9 +195,9 @@ fun CryptoBackupDialogs(
                 )
                 Spacer(Modifier.height(20.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                    ModalActionButton("取消", cancelBg, primaryText, Modifier.weight(1f), enabled = state.isOpen, onClick = onDismiss)
-                    ModalActionButton("识别解析", smartConvertTint, onAccent, Modifier.weight(1f), enabled = state.isOpen) {
-                        if (smartText.isBlank()) onShowAlert("输入不能为空")
+                    ModalActionButton(s.cancel, cancelBg, primaryText, Modifier.weight(1f), enabled = state.isOpen, onClick = onDismiss)
+                    ModalActionButton(s.smartConvertParseBtn, smartConvertTint, onAccent, Modifier.weight(1f), enabled = state.isOpen) {
+                        if (smartText.isBlank()) onShowAlert(s.smartConvertEmptyToast)
                         else onSmartConvertParse(smartText)
                     }
                 }
@@ -178,6 +205,7 @@ fun CryptoBackupDialogs(
             }
 
             CryptoDialogMode.SMART_CONVERT_CONFIRM -> {
+                val s = LocalAppStrings.current
                 Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 25.dp),
@@ -190,21 +218,21 @@ fun CryptoBackupDialogs(
                         modifier = Modifier.size(dimens.iconXl)
                     )
                     Spacer(Modifier.height(10.dp))
-                    Text("识别完成", fontSize = dimens.textXl, fontWeight = LaClaveBoldWeight, color = primaryText)
+                    Text(s.smartConvertDoneTitle, fontSize = dimens.textXl, fontWeight = LaClaveBoldWeight, color = primaryText)
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = buildAnnotatedString {
-                            append("成功解析出 ")
+                            append(s.smartConvertFoundPrefix())
                             withStyle(SpanStyle(color = successTint, fontWeight = LaClaveBoldWeight, fontSize = dimens.textLg)) {
                                 append(displayState.parsedSmartNotes.size.toString())
                             }
-                            append(" 条账号记录\n")
+                            append(s.smartConvertFoundSuffix(displayState.parsedSmartNotes.size))
                             if (displayState.smartMergedDuplicateCount > 0) {
                                 withStyle(SpanStyle(color = warnTint, fontWeight = LaClaveBoldWeight)) {
-                                    append("已自动合并 ${displayState.smartMergedDuplicateCount} 条完全相同的重复记录\n")
+                                    append(s.smartConvertMergedDuplicates(displayState.smartMergedDuplicateCount))
                                 }
                             }
-                            append("即将存入「未分类」组 (随机分配颜色)")
+                            append(s.smartConvertTargetHint)
                         },
                         fontSize = dimens.textSm,
                         lineHeight = dimens.textSm * 1.5f,
@@ -213,13 +241,14 @@ fun CryptoBackupDialogs(
                     )
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                    ModalActionButton("返回修改", cancelBg, primaryText, Modifier.weight(1f), enabled = state.isOpen, onClick = onSmartConvertBack)
-                    ModalActionButton("确认导入", successTint, onAccent, Modifier.weight(1f), enabled = state.isOpen, onClick = onSmartConvertCommit)
+                    ModalActionButton(s.smartConvertBackEdit, cancelBg, primaryText, Modifier.weight(1f), enabled = state.isOpen && !displayState.isProcessing, onClick = onSmartConvertBack)
+                    ModalActionButton(s.smartConvertConfirmImport, successTint, onAccent, Modifier.weight(1f), enabled = state.isOpen && !displayState.isProcessing, onClick = onSmartConvertCommit)
                 }
                 }
             }
 
             CryptoDialogMode.SMART_IMPORT -> {
+                val s = LocalAppStrings.current
                 Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 25.dp),
@@ -232,7 +261,7 @@ fun CryptoBackupDialogs(
                         modifier = Modifier.size(dimens.iconXl)
                     )
                     Spacer(Modifier.height(10.dp))
-                    Text("发现最新备份", fontSize = dimens.textXl, fontWeight = LaClaveBoldWeight, color = primaryText)
+                    Text(s.backupDiscoveredTitle, fontSize = dimens.textXl, fontWeight = LaClaveBoldWeight, color = primaryText)
                     Spacer(Modifier.height(5.dp))
                     Text(
                         text = displayState.discoveredFileName,
@@ -245,8 +274,8 @@ fun CryptoBackupDialogs(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    ModalActionButton("使用此备份恢复", importTint, onAccent, Modifier.fillMaxWidth(), enabled = state.isOpen, onClick = onSmartImportUseDiscovered)
-                    ModalActionButton("手动选择文件", cancelBg, primaryText, Modifier.fillMaxWidth(), enabled = state.isOpen, onClick = onSmartImportManualPick)
+                    ModalActionButton(s.backupUseDiscovered, importTint, onAccent, Modifier.fillMaxWidth(), enabled = state.isOpen, onClick = onSmartImportUseDiscovered)
+                    ModalActionButton(s.backupManualPick, cancelBg, primaryText, Modifier.fillMaxWidth(), enabled = state.isOpen, onClick = onSmartImportManualPick)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -255,16 +284,17 @@ fun CryptoBackupDialogs(
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("取消", fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedText)
+                        Text(s.cancel, fontSize = dimens.textSm, fontWeight = LaClaveBoldWeight, color = mutedText)
                     }
                 }
                 }
             }
 
             CryptoDialogMode.EXPORT, CryptoDialogMode.IMPORT -> {
+                val s = LocalAppStrings.current
                 Column(modifier = Modifier.fillMaxWidth()) {
                 val isExport = mode == CryptoDialogMode.EXPORT
-                val accentColor = adaptAccentColor(if (isExport) Color(0xFF007AFF) else Color(0xFFAF52DE), isDark)
+                val accentColor = groupAccent ?: adaptAccentColor(if (isExport) Color(0xFF007AFF) else Color(0xFFAF52DE), isDark)
                 val mismatch = isExport && pwdConfirm.isNotEmpty() && pwdInput != pwdConfirm
 
                 Column(
@@ -278,15 +308,15 @@ fun CryptoBackupDialogs(
                         modifier = Modifier.size(dimens.iconXl)
                     )
                     Spacer(Modifier.height(10.dp))
-                    Text(if (isExport) "安全加密导出" else "解密恢复", fontSize = dimens.textXl, fontWeight = LaClaveBoldWeight, color = primaryText)
+                    Text(if (isExport) s.backupExportTitle else s.backupImportTitle, fontSize = dimens.textXl, fontWeight = LaClaveBoldWeight, color = primaryText)
                     Spacer(Modifier.height(5.dp))
-                    Text(if (isExport) "设置导出密钥" else "请输入此文件的解密密钥", fontSize = dimens.textSm, color = mutedText)
+                    Text(if (isExport) s.backupExportSubtitle else s.backupImportSubtitle, fontSize = dimens.textSm, color = mutedText)
                 }
 
                 LaClaveInputBox(
                     value = pwdInput,
                     onValueChange = { pwdInput = it },
-                    placeholder = if (isExport) "设置导出密钥..." else "输入密钥...",
+                    placeholder = if (isExport) s.backupExportKeyPlaceholder else s.backupImportKeyPlaceholder,
                     isDark = isDark,
                     enabled = state.isOpen && !displayState.isProcessing,
                     autoFocus = state.isOpen,
@@ -314,7 +344,7 @@ fun CryptoBackupDialogs(
                     LaClaveInputBox(
                         value = pwdConfirm,
                         onValueChange = { pwdConfirm = it },
-                        placeholder = "再次确认密钥...",
+                        placeholder = s.backupConfirmKeyPlaceholder,
                         isDark = isDark,
                         enabled = state.isOpen && !displayState.isProcessing,
                         isError = mismatch,
@@ -339,11 +369,77 @@ fun CryptoBackupDialogs(
                     if (mismatch) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "两次输入的密钥不一致",
+                            text = s.backupKeyMismatch,
                             fontSize = dimens.textXs,
                             color = if (isDark) MaterialTheme.colorScheme.error else Color(0xFFFF3B30),
                             modifier = Modifier.padding(start = 4.dp)
                         )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = s.backupCarryLabel,
+                            fontSize = dimens.textSm,
+                            fontWeight = LaClaveBoldWeight,
+                            color = mutedText
+                        )
+                        LaClaveSmoothCheckboxRow(
+                            label = s.backupCarryAutofill,
+                            checked = includeAutofill,
+                            accentColor = accentColor,
+                            onAccent = onAccent,
+                            primaryText = primaryText,
+                            mutedText = mutedText,
+                            enabled = state.isOpen && !displayState.isProcessing,
+                            onToggle = { includeAutofill = !includeAutofill },
+                            spacing = 7.dp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LaClaveSmoothCheckboxRow(
+                                label = s.backupCarryAllTotp,
+                                checked = totpScope == BackupTotpExportScope.ALL,
+                                accentColor = accentColor,
+                                onAccent = onAccent,
+                                primaryText = primaryText,
+                                mutedText = mutedText,
+                                enabled = state.isOpen && !displayState.isProcessing,
+                                onToggle = {
+                                    totpScope = if (totpScope == BackupTotpExportScope.ALL) {
+                                        BackupTotpExportScope.NONE
+                                    } else {
+                                        BackupTotpExportScope.ALL
+                                    }
+                                },
+                                spacing = 7.dp
+                            )
+                            LaClaveSmoothCheckboxRow(
+                                label = s.backupCarryBoundTotp,
+                                checked = totpScope == BackupTotpExportScope.BOUND_ONLY,
+                                accentColor = accentColor,
+                                onAccent = onAccent,
+                                primaryText = primaryText,
+                                mutedText = mutedText,
+                                enabled = state.isOpen && !displayState.isProcessing,
+                                onToggle = {
+                                    totpScope = if (totpScope == BackupTotpExportScope.BOUND_ONLY) {
+                                        BackupTotpExportScope.NONE
+                                    } else {
+                                        BackupTotpExportScope.BOUND_ONLY
+                                    }
+                                },
+                                spacing = 7.dp
+                            )
+                        }
                     }
                 }
 
@@ -352,27 +448,33 @@ fun CryptoBackupDialogs(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text("正在执行密码学派生...", fontSize = dimens.textSm, color = mutedText)
+                        Text(s.backupDerivingStatus, fontSize = dimens.textSm, color = mutedText)
                     }
                 }
 
                 Spacer(Modifier.height(if (isExport) 20.dp else 25.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-                    ModalActionButton("取消", cancelBg, primaryText, Modifier.weight(1f), enabled = state.isOpen && !displayState.isProcessing, onClick = onDismiss)
+                    ModalActionButton(s.cancel, cancelBg, primaryText, Modifier.weight(1f), enabled = state.isOpen && !displayState.isProcessing, onClick = onDismiss)
                     ModalActionButton(
-                        label = if (displayState.isProcessing) "处理中..." else if (isExport) "打包" else "解密",
+                        label = if (displayState.isProcessing) s.backupProcessing else if (isExport) s.backupPackAction else s.backupDecryptAction,
                         bgColor = if (mismatch || displayState.isProcessing) cancelBg else accentColor,
                         textColor = if (mismatch || displayState.isProcessing) mutedText else onAccent,
                         modifier = Modifier.weight(1f),
                         enabled = state.isOpen && !displayState.isProcessing && !mismatch
                     ) {
                         if (pwdInput.isBlank()) {
-                            onShowAlert("密钥不能为空")
+                            onShowAlert(s.backupKeyEmptyToast)
                             return@ModalActionButton
                         }
                         if (isExport) {
-                            if (pwdInput != pwdConfirm) onShowAlert("两次输入的导出密钥不一致")
-                            else onExportConfirm(pwdInput)
+                            if (pwdInput != pwdConfirm) onShowAlert(s.backupExportKeyMismatchToast)
+                            else onExportConfirm(
+                                pwdInput,
+                                BackupExportOptions(
+                                    includeAutofill = includeAutofill,
+                                    totpScope = totpScope
+                                )
+                            )
                         } else {
                             onImportConfirm(pwdInput)
                         }

@@ -1,26 +1,34 @@
 package com.jc.laclave.ui.vault
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,16 +46,22 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -57,8 +71,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,22 +84,37 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.jc.laclave.core.autofill.VaultMatcher
 import com.jc.laclave.core.crypto.PassNoteDto
 import com.jc.laclave.data.vault.VibrantColors
 import com.jc.laclave.ui.components.ColorPaletteGrid
 import com.jc.laclave.ui.components.LaClaveInputBox
 import com.jc.laclave.ui.components.LaClaveModalContainer
+import com.jc.laclave.ui.components.TotpBadgeIcon
 import com.jc.laclave.ui.components.jellyClickable
+import com.jc.laclave.ui.i18n.LocalAppStrings
+import com.jc.laclave.ui.i18n.VaultLayoutPolicy
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalFontSizeMode
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
@@ -102,6 +133,7 @@ fun VaultCategoryScreen(
     visiblePasswordIds: Set<Long>,
     fastCatEditEnabled: Boolean,
     allowPasswordCopy: Boolean,
+    vaultSortMode: String = "created_asc",
     onSelectCategory: (String?) -> Unit,
     onToggleCardExpand: (Long) -> Unit,
     onTogglePasswordVisibility: (Long) -> Unit,
@@ -109,10 +141,12 @@ fun VaultCategoryScreen(
     onLongPressEditCategory: (String) -> Unit,
     onOpenQuickMove: (Long) -> Unit,
     onCopyPassword: (String) -> Unit,
+    onUpdateVaultSortMode: (String) -> Unit = {},
     onShowAlert: (String) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val dimens = LocalLaClaveDimens.current
+    val s = LocalAppStrings.current
     val fontMode = LocalFontSizeMode.current
     val density = LocalDensity.current
     val borderColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
@@ -127,12 +161,15 @@ fun VaultCategoryScreen(
     }
     val categoryCounts = remember(notes) { notes.groupingBy { it.category }.eachCount() }
     val allCategories = remember(categoryCounts) { categoryCounts.keys.toList() }
+    val useSingleColumnLayout = remember(s.language.code, allCategories, fontMode) {
+        VaultLayoutPolicy.useSingleColumnVaultLayout(s.language.code, allCategories, fontMode)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (notes.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = "目前无任何账号信息",
+                    text = s.vaultEmpty,
                     fontSize = dimens.textLg,
                     fontWeight = LaClaveBoldWeight,
                     color = mutedColor.copy(alpha = 0.55f),
@@ -155,94 +192,236 @@ fun VaultCategoryScreen(
                     val badgeSize = if (fontMode == "small") 32.dp else 36.dp
                     val badgeFontSize = if (fontMode == "small") 11.6.sp else 14.9.sp
 
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 80.dp),
-                        horizontalArrangement = Arrangement.spacedBy(15.dp),
-                        verticalArrangement = Arrangement.spacedBy(15.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        itemsIndexed(allCategories, key = { _, cat -> cat }) { index, cat ->
-                            val hex = categoryColorMap[cat] ?: VibrantColors.PALETTE[0]
-                            val catColor = parseHexColor(hex, isDark = isDark)
-
-                            val enterAlpha = remember(cat) { Animatable(0f) }
-                            val startOffsetPx = with(density) { (-15).dp.toPx() }
-                            val enterY = remember(cat) { Animatable(startOffsetPx) }
-                            LaunchedEffect(cat) {
-                                delay((index * 50L).coerceAtMost(600L))
-                                val spec = tween<Float>(durationMillis = 400, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))
-                                launch { enterAlpha.animateTo(1f, spec) }
-                                launch { enterY.animateTo(0f, spec) }
-                            }
-
-                            val interaction = remember { MutableInteractionSource() }
-                            val pressed by interaction.collectIsPressedAsState()
-                            val jellyScale by animateFloatAsState(
-                                targetValue = if (pressed) 0.95f else 1f,
-                                animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
-                                label = "cat_jelly"
-                            )
-
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer {
-                                        alpha = enterAlpha.value
-                                        translationY = enterY.value
-                                        scaleX = jellyScale
-                                        scaleY = jellyScale
-                                    }
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .border(1.dp, borderColor, RoundedCornerShape(20.dp))
-                                    .combinedClickable(
-                                        interactionSource = interaction,
-                                        indication = null,
-                                        onClick = { onSelectCategory(cat) },
-                                        onLongClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onLongPressEditCategory(cat)
-                                        }
-                                    )
-                                    .animateItem(
-                                        fadeInSpec = null,
-                                        fadeOutSpec = null,
-                                        placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
-                                    ),
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                shadowElevation = if (isDark) 0.dp else 3.dp
+                    if (useSingleColumnLayout) {
+                        // 单列全圆角胶囊列表：外边距 25dp 对齐顶栏；左内边距=半圆半径对齐上下直线起点；
+                        // 计数胶囊高度实测对齐左侧分类名字号真实行高，右沿严格对齐顶部栏 240dp 滑块右沿
+                        val capsuleHeight = if (fontMode == "small") 54.dp else 58.dp
+                        val capsuleRadius = capsuleHeight / 2f
+                        val chevronSize = capsuleHeight / 3f
+                        val chevronPad = capsuleHeight / 3f
+                        val titleMeasurer = rememberTextMeasurer()
+                        val titleTextStyle = androidx.compose.material3.LocalTextStyle.current.copy(
+                            fontSize = dimens.textXl,
+                            fontWeight = FontWeight.Black
+                        )
+                        val countPillHeight = remember(dimens.textXl, density) {
+                            val measuredPx = titleMeasurer.measure("Ag", style = titleTextStyle).size.height
+                            with(density) { measuredPx.toDp() }.coerceIn(24.dp, capsuleHeight - 16.dp)
+                        }
+                        val singleListState = rememberLazyListState()
+                        var singleCascadeActive by remember { mutableStateOf(true) }
+                        LaunchedEffect(Unit) {
+                            delay(420L)
+                            singleCascadeActive = false
+                        }
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            // 顶栏滑块宽 240dp 居中，其右沿距屏右 = (maxWidth - 240dp)/2；减去胶囊右外距 25dp 即计数胶囊右沿距胶囊右边缘距离
+                            val pillRightInsetFromCapsule = ((maxWidth - 240.dp) / 2f - 25.dp)
+                                .coerceAtLeast(chevronPad + chevronSize + 8.dp)
+                            val gapBetweenPillAndChevron = (pillRightInsetFromCapsule - chevronPad - chevronSize)
+                                .coerceAtLeast(8.dp)
+                            LazyColumn(
+                                state = singleListState,
+                                contentPadding = PaddingValues(start = 25.dp, end = 25.dp, top = 20.dp, bottom = 80.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                Box(
+                                itemsIndexed(allCategories, key = { _, cat -> cat }) { index, cat ->
+                                    val hex = categoryColorMap[cat] ?: VibrantColors.PALETTE[0]
+                                    val catColor = parseHexColor(hex, isDark = isDark)
+
+                                    val shouldAnimateEnter = singleCascadeActive && !singleListState.isScrollInProgress && index < 10
+                                    val enterAlpha = remember(cat) { Animatable(if (shouldAnimateEnter) 0f else 1f) }
+                                    val startOffsetPx = with(density) { (-15).dp.toPx() }
+                                    val enterY = remember(cat) { Animatable(if (shouldAnimateEnter) startOffsetPx else 0f) }
+                                    LaunchedEffect(cat) {
+                                        if (shouldAnimateEnter) {
+                                            delay(index * 36L)
+                                            val spec = tween<Float>(durationMillis = 360, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))
+                                            launch { enterAlpha.animateTo(1f, spec) }
+                                            launch { enterY.animateTo(0f, spec) }
+                                        }
+                                    }
+
+                                    val interaction = remember { MutableInteractionSource() }
+                                    val pressed by interaction.collectIsPressedAsState()
+                                    val jellyScale by animateFloatAsState(
+                                        targetValue = if (pressed) 0.95f else 1f,
+                                        animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
+                                        label = "cat_capsule_jelly"
+                                    )
+
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer {
+                                                alpha = enterAlpha.value
+                                                translationY = enterY.value
+                                                scaleX = jellyScale
+                                                scaleY = jellyScale
+                                            }
+                                            .clip(CircleShape)
+                                            .border(1.dp, borderColor, CircleShape)
+                                            .combinedClickable(
+                                                interactionSource = interaction,
+                                                indication = null,
+                                                onClick = { onSelectCategory(cat) },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    onLongPressEditCategory(cat)
+                                                }
+                                            )
+                                            .animateItem(
+                                                fadeInSpec = null,
+                                                fadeOutSpec = null,
+                                                placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
+                                            ),
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shadowElevation = if (isDark) 0.dp else 3.dp
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(capsuleHeight)
+                                                .padding(start = capsuleRadius, end = chevronPad),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = cat,
+                                                fontSize = dimens.textXl,
+                                                fontWeight = FontWeight.Black,
+                                                color = catColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 12.dp)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .widthIn(min = countPillHeight * 1.55f)
+                                                    .height(countPillHeight)
+                                                    .shadow(6.dp, CircleShape)
+                                                    .clip(CircleShape)
+                                                    .background(catColor)
+                                                    .padding(horizontal = 10.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = (categoryCounts[cat] ?: 0).toString(),
+                                                    fontSize = badgeFontSize,
+                                                    fontWeight = LaClaveBoldWeight,
+                                                    color = onAccentColor(isDark),
+                                                    lineHeight = badgeFontSize
+                                                )
+                                            }
+                                            Spacer(Modifier.width(gapBetweenPillAndChevron))
+                                            Icon(
+                                                imageVector = Icons.Rounded.ChevronRight,
+                                                contentDescription = null,
+                                                tint = mutedColor.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(chevronSize)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 80.dp),
+                            horizontalArrangement = Arrangement.spacedBy(15.dp),
+                            verticalArrangement = Arrangement.spacedBy(15.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            itemsIndexed(allCategories, key = { _, cat -> cat }) { index, cat ->
+                                val hex = categoryColorMap[cat] ?: VibrantColors.PALETTE[0]
+                                val catColor = parseHexColor(hex, isDark = isDark)
+
+                                val enterAlpha = remember(cat) { Animatable(0f) }
+                                val startOffsetPx = with(density) { (-15).dp.toPx() }
+                                val enterY = remember(cat) { Animatable(startOffsetPx) }
+                                LaunchedEffect(cat) {
+                                    delay((index * 50L).coerceAtMost(600L))
+                                    val spec = tween<Float>(durationMillis = 400, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))
+                                    launch { enterAlpha.animateTo(1f, spec) }
+                                    launch { enterY.animateTo(0f, spec) }
+                                }
+
+                                val interaction = remember { MutableInteractionSource() }
+                                val pressed by interaction.collectIsPressedAsState()
+                                val jellyScale by animateFloatAsState(
+                                    targetValue = if (pressed) 0.95f else 1f,
+                                    animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
+                                    label = "cat_jelly"
+                                )
+
+                                Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 21.dp)
+                                        .graphicsLayer {
+                                            alpha = enterAlpha.value
+                                            translationY = enterY.value
+                                            scaleX = jellyScale
+                                            scaleY = jellyScale
+                                        }
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .border(1.dp, borderColor, RoundedCornerShape(20.dp))
+                                        .combinedClickable(
+                                            interactionSource = interaction,
+                                            indication = null,
+                                            onClick = { onSelectCategory(cat) },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onLongPressEditCategory(cat)
+                                            }
+                                        )
+                                        .animateItem(
+                                            fadeInSpec = null,
+                                            fadeOutSpec = null,
+                                            placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
+                                        ),
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shadowElevation = if (isDark) 0.dp else 3.dp
                                 ) {
-                                    Text(
-                                        text = cat,
-                                        fontSize = dimens.textXl,
-                                        fontWeight = FontWeight.Black,
-                                        color = catColor,
-                                        modifier = Modifier.align(Alignment.CenterStart)
-                                    )
-                                    Box(
+                                    Row(
                                         modifier = Modifier
-                                            .align(Alignment.CenterEnd)
-                                            .widthIn(min = badgeSize)
-                                            .height(badgeSize)
-                                            .shadow(6.dp, RoundedCornerShape(badgeSize / 2))
-                                            .clip(RoundedCornerShape(badgeSize / 2))
-                                            .background(catColor)
-                                            .padding(horizontal = 6.dp),
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 21.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = (categoryCounts[cat] ?: 0).toString(),
-                                            fontSize = badgeFontSize,
-                                            fontWeight = LaClaveBoldWeight,
-                                            color = onAccentColor(isDark),
-                                            lineHeight = badgeFontSize
+                                            text = cat,
+                                            fontSize = dimens.textXl,
+                                            fontWeight = FontWeight.Black,
+                                            color = catColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 6.dp)
                                         )
+                                        Box(
+                                            modifier = Modifier
+                                                .widthIn(min = badgeSize)
+                                                .height(badgeSize)
+                                                .shadow(6.dp, RoundedCornerShape(badgeSize / 2))
+                                                .clip(RoundedCornerShape(badgeSize / 2))
+                                                .background(catColor)
+                                                .padding(horizontal = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = (categoryCounts[cat] ?: 0).toString(),
+                                                fontSize = badgeFontSize,
+                                                fontWeight = LaClaveBoldWeight,
+                                                color = onAccentColor(isDark),
+                                                lineHeight = badgeFontSize
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -254,6 +433,37 @@ fun VaultCategoryScreen(
                     val catNotes = remember(notes, currentCat) {
                         notes.filter { it.category == currentCat }
                     }
+                    var filterAutofill by remember(currentCat) { mutableStateOf(false) }
+                    var filterTotp by remember(currentCat) { mutableStateOf(false) }
+                    var showSortMenu by remember(currentCat) { mutableStateOf(false) }
+                    var renderSortMenu by remember(currentCat) { mutableStateOf(false) }
+                    LaunchedEffect(showSortMenu) {
+                        if (showSortMenu) {
+                            renderSortMenu = true
+                        } else {
+                            delay(150L)
+                            renderSortMenu = false
+                        }
+                    }
+
+                    val displayedNotes = remember(catNotes, vaultSortMode, filterAutofill, filterTotp) {
+                        val filtered = catNotes.filter { note ->
+                            (!filterAutofill || note.uris.isNotEmpty()) &&
+                                (!filterTotp || !note.totpUri.isNullOrBlank())
+                        }
+                        when (vaultSortMode) {
+                            "created_desc" -> filtered.sortedByDescending { it.id }
+                            "title_az" -> filtered.sortedWith { a, b ->
+                                val cmp = VaultMatcher.compareIssuerAtoZPinyin(a.title, b.title)
+                                if (cmp != 0) cmp else a.id.compareTo(b.id)
+                            }
+                            else -> filtered.sortedBy { it.id }
+                        }
+                    }
+
+                    val popupBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White
+                    val primaryText = if (isDark) MaterialTheme.colorScheme.onSurface else Color.Black
+                    val listTransitionKey = Triple(vaultSortMode, filterAutofill, filterTotp)
 
                     Column(
                         modifier = Modifier
@@ -262,198 +472,459 @@ fun VaultCategoryScreen(
                     ) {
                         Row(
                             modifier = Modifier
-                                .padding(top = 20.dp, bottom = 20.dp)
-                                .jellyClickable { onSelectCategory(null) },
+                                .fillMaxWidth()
+                                .padding(top = 20.dp, bottom = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronLeft,
-                                contentDescription = "返回归档",
-                                tint = catColor,
-                                modifier = Modifier.size(dimens.iconLg)
-                            )
-                            Text(
-                                text = "返回归档",
-                                fontSize = dimens.textLg,
-                                fontWeight = LaClaveBoldWeight,
-                                color = catColor
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .jellyClickable { onSelectCategory(null) }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronLeft,
+                                    contentDescription = s.vaultBackToCategories,
+                                    tint = catColor,
+                                    modifier = Modifier.size(dimens.iconLg)
+                                )
+                                Text(
+                                    text = s.vaultBackToCategories,
+                                    fontSize = dimens.textLg,
+                                    fontWeight = LaClaveBoldWeight,
+                                    color = catColor,
+                                    maxLines = 1
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // 无边框主题色直触筛选开关（左：自动填充、TOTP）+ 右侧当前排序图标下拉
+                                VaultQuickFilterToggle(
+                                    icon = Icons.Rounded.Link,
+                                    contentDescription = s.cdFilterAutofill,
+                                    checked = filterAutofill,
+                                    accentColor = catColor,
+                                    isDark = isDark,
+                                    onToggle = {
+                                        showSortMenu = false
+                                        filterAutofill = !filterAutofill
+                                    }
+                                )
+                                VaultQuickFilterToggle(
+                                    icon = TotpBadgeIcon,
+                                    contentDescription = s.cdFilterTotp,
+                                    checked = filterTotp,
+                                    accentColor = catColor,
+                                    isDark = isDark,
+                                    onToggle = {
+                                        showSortMenu = false
+                                        filterTotp = !filterTotp
+                                    }
+                                )
+
+                                Box {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .jellyClickable {
+                                                showSortMenu = !showSortMenu
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        VaultSortOrderIcon(
+                                            sortMode = vaultSortMode,
+                                            tint = catColor,
+                                            size = dimens.iconSm
+                                        )
+                                    }
+
+                                    if (renderSortMenu) {
+                                        val shadowPadX = 12.dp
+                                        val shadowPadTop = 4.dp
+                                        val shadowPadBottom = 20.dp
+                                        val offsetX = with(density) { shadowPadX.roundToPx() }
+                                        val offsetY = with(density) { (40.dp - shadowPadTop).roundToPx() }
+                                        Popup(
+                                            alignment = Alignment.TopEnd,
+                                            offset = IntOffset(offsetX, offsetY),
+                                            onDismissRequest = { showSortMenu = false },
+                                            properties = PopupProperties(focusable = true)
+                                        ) {
+                                            CompositionLocalProvider(LocalDensity provides density) {
+                                                var menuAnimVisible by remember { mutableStateOf(false) }
+                                                LaunchedEffect(showSortMenu) {
+                                                    menuAnimVisible = showSortMenu
+                                                }
+                                                Box(modifier = Modifier.width(196.dp + shadowPadX * 2)) {
+                                                    androidx.compose.animation.AnimatedVisibility(
+                                                        visible = menuAnimVisible,
+                                                        enter = expandVertically(
+                                                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                                            expandFrom = Alignment.Top
+                                                        ) + fadeIn(tween(160, easing = FastOutSlowInEasing)),
+                                                        exit = shrinkVertically(
+                                                            animationSpec = tween(140, easing = FastOutSlowInEasing),
+                                                            shrinkTowards = Alignment.Top
+                                                        ) + fadeOut(tween(120, easing = FastOutSlowInEasing))
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier.padding(
+                                                                start = shadowPadX,
+                                                                end = shadowPadX,
+                                                                top = shadowPadTop,
+                                                                bottom = shadowPadBottom
+                                                            )
+                                                        ) {
+                                                            Surface(
+                                                                modifier = Modifier
+                                                                    .width(196.dp)
+                                                                    .shadow(
+                                                                        elevation = 16.dp,
+                                                                        shape = RoundedCornerShape(14.dp),
+                                                                        ambientColor = Color.Black.copy(alpha = 0.28f),
+                                                                        spotColor = Color.Black.copy(alpha = 0.28f)
+                                                                    ),
+                                                                shape = RoundedCornerShape(14.dp),
+                                                                color = popupBg,
+                                                                border = BorderStroke(1.dp, borderColor)
+                                                            ) {
+                                                                Column {
+                                                                    VaultSortMenuRow(
+                                                                        sortMode = "created_asc",
+                                                                        label = s.vaultSortOldest,
+                                                                        selected = vaultSortMode == "created_asc",
+                                                                        accentColor = catColor,
+                                                                        primaryText = primaryText,
+                                                                        onClick = {
+                                                                            onUpdateVaultSortMode("created_asc")
+                                                                            showSortMenu = false
+                                                                        }
+                                                                    )
+                                                                    HorizontalDivider(color = borderColor)
+                                                                    VaultSortMenuRow(
+                                                                        sortMode = "created_desc",
+                                                                        label = s.vaultSortNewest,
+                                                                        selected = vaultSortMode == "created_desc",
+                                                                        accentColor = catColor,
+                                                                        primaryText = primaryText,
+                                                                        onClick = {
+                                                                            onUpdateVaultSortMode("created_desc")
+                                                                            showSortMenu = false
+                                                                        }
+                                                                    )
+                                                                    HorizontalDivider(color = borderColor)
+                                                                    VaultSortMenuRow(
+                                                                        sortMode = "title_az",
+                                                                        label = s.vaultSortTitleAz,
+                                                                        selected = vaultSortMode == "title_az",
+                                                                        accentColor = catColor,
+                                                                        primaryText = primaryText,
+                                                                        onClick = {
+                                                                            onUpdateVaultSortMode("title_az")
+                                                                            showSortMenu = false
+                                                                        }
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
-                        LazyColumn(
+                        AnimatedContent(
+                            targetState = listTransitionKey,
+                            transitionSpec = {
+                                fadeIn(tween(60)) togetherWith fadeOut(tween(130, easing = FastOutSlowInEasing))
+                            },
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 80.dp)
-                        ) {
-                            items(catNotes, key = { it.id }) { note ->
-                                val isExp = note.id in expandedCardIds
-                                val isPwdVisible = note.id in visiblePasswordIds
-                                val noteColor = parseHexColor(note.color, isDark = isDark)
+                            label = "vault_category_reload"
+                        ) { activeStateKey ->
+                            val filteredForKey = remember(catNotes, activeStateKey) {
+                                val (sortM, fAuto, fTotp) = activeStateKey
+                                val filtered = catNotes.filter { note ->
+                                    (!fAuto || note.uris.isNotEmpty()) &&
+                                        (!fTotp || !note.totpUri.isNullOrBlank())
+                                }
+                                when (sortM) {
+                                    "created_desc" -> filtered.sortedByDescending { it.id }
+                                    "title_az" -> filtered.sortedWith { a, b ->
+                                        val cmp = VaultMatcher.compareIssuerAtoZPinyin(a.title, b.title)
+                                        if (cmp != 0) cmp else a.id.compareTo(b.id)
+                                    }
+                                    else -> filtered.sortedBy { it.id }
+                                }
+                            }
 
-                                Surface(
+                            if (catNotes.isNotEmpty() && filteredForKey.isEmpty()) {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .border(1.dp, borderColor, RoundedCornerShape(20.dp))
-                                        .combinedClickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = {},
-                                            onLongClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onLongPressEditNote(note.id)
-                                            }
-                                        )
-                                        .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
-                                        .animateItem(),
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface
+                                        .fillMaxSize()
+                                        .padding(bottom = 80.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 15.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = s.vaultFilterEmpty,
+                                            fontSize = dimens.textBase,
+                                            fontWeight = LaClaveBoldWeight,
+                                            color = mutedColor
+                                        )
+                                        Spacer(Modifier.height(14.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(catColor.copy(alpha = if (isDark) 0.18f else 0.12f))
+                                                .jellyClickable {
+                                                    filterAutofill = false
+                                                    filterTotp = false
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 9.dp)
                                         ) {
                                             Text(
-                                                text = note.title,
-                                                fontSize = dimens.textLg,
-                                                fontWeight = FontWeight.Black,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.weight(1f).padding(end = 10.dp)
+                                                text = s.vaultClearFilter,
+                                                fontSize = dimens.textSm,
+                                                fontWeight = LaClaveBoldWeight,
+                                                color = catColor
                                             )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                if (note.uris.isNotEmpty()) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Link,
-                                                        contentDescription = "已配置自动填充",
-                                                        tint = noteColor.copy(alpha = 0.85f),
-                                                        modifier = Modifier.size(15.dp)
-                                                    )
-                                                }
-                                                Surface(
-                                                    color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF5F5F7),
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    modifier = Modifier.jellyClickable {
-                                                        if (fastCatEditEnabled) onOpenQuickMove(note.id)
-                                                        else onShowAlert("请在设置中开启「敏捷修改分类」")
+                                        }
+                                    }
+                                }
+                            } else {
+                                key(activeStateKey) {
+                                    val listState = rememberLazyListState()
+                                    var cascadeActive by remember { mutableStateOf(true) }
+                                    LaunchedEffect(Unit) {
+                                        delay(340L)
+                                        cascadeActive = false
+                                    }
+
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        contentPadding = PaddingValues(bottom = 80.dp)
+                                    ) {
+                                        itemsIndexed(filteredForKey, key = { _, item -> item.id }) { index, note ->
+                                            val isExp = note.id in expandedCardIds
+                                            val isPwdVisible = note.id in visiblePasswordIds
+                                            val noteColor = remember(note.color, isDark) {
+                                                parseHexColor(note.color, isDark = isDark)
+                                            }
+                                            val cardInteraction = remember(note.id) { MutableInteractionSource() }
+
+                                            val shouldAnimateEnter = cascadeActive && !listState.isScrollInProgress && index <= 6
+                                            val itemAlpha = remember(note.id) {
+                                                Animatable(if (shouldAnimateEnter) 0f else 1f)
+                                            }
+                                            val itemStartOffsetPx = with(density) { 14.dp.toPx() }
+                                            val itemOffsetY = remember(note.id) {
+                                                Animatable(if (shouldAnimateEnter) itemStartOffsetPx else 0f)
+                                            }
+                                            LaunchedEffect(note.id) {
+                                                if (shouldAnimateEnter) {
+                                                    delay(index * 36L)
+                                                    launch {
+                                                        itemAlpha.animateTo(
+                                                            1f,
+                                                            tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                                                        )
                                                     }
+                                                    launch {
+                                                        itemOffsetY.animateTo(
+                                                            0f,
+                                                            tween(durationMillis = 280, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Surface(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .graphicsLayer {
+                                                        alpha = itemAlpha.value
+                                                        translationY = itemOffsetY.value
+                                                    }
+                                                    .clip(RoundedCornerShape(20.dp))
+                                                    .border(1.dp, borderColor, RoundedCornerShape(20.dp))
+                                                    .combinedClickable(
+                                                        interactionSource = cardInteraction,
+                                                        indication = null,
+                                                        onClick = {},
+                                                        onLongClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            onLongPressEditNote(note.id)
+                                                        }
+                                                    )
+                                                    .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                                                shape = RoundedCornerShape(20.dp),
+                                                color = MaterialTheme.colorScheme.surface
+                                            ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 15.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Text(
-                                                        text = note.category,
-                                                        fontSize = dimens.textSm,
-                                                        fontWeight = LaClaveBoldWeight,
-                                                        color = noteColor,
-                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                                        text = note.title,
+                                                        fontSize = dimens.textLg,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.weight(1f).padding(end = 10.dp)
+                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        if (note.uris.isNotEmpty()) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Link,
+                                                                contentDescription = s.cdAutofillConfigured,
+                                                                tint = noteColor.copy(alpha = 0.85f),
+                                                                modifier = Modifier.size(15.dp)
+                                                            )
+                                                        }
+                                                        if (!note.totpUri.isNullOrBlank()) {
+                                                            Icon(
+                                                                imageVector = TotpBadgeIcon,
+                                                                contentDescription = s.cdTotpConfigured,
+                                                                tint = noteColor.copy(alpha = 0.85f),
+                                                                modifier = Modifier.size(15.dp)
+                                                            )
+                                                        }
+                                                        Surface(
+                                                            color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF5F5F7),
+                                                            shape = RoundedCornerShape(14.dp),
+                                                            modifier = Modifier.jellyClickable {
+                                                                if (fastCatEditEnabled) onOpenQuickMove(note.id)
+                                                                else onShowAlert(s.vaultFastCatEditHintToast)
+                                                            }
+                                                        ) {
+                                                            Text(
+                                                                text = note.category,
+                                                                fontSize = dimens.textSm,
+                                                                fontWeight = LaClaveBoldWeight,
+                                                                color = noteColor,
+                                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                Spacer(modifier = Modifier.height(10.dp))
+
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Person,
+                                                        contentDescription = null,
+                                                        tint = mutedColor,
+                                                        modifier = Modifier.size(dimens.iconSm)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                    Text(
+                                                        text = note.account,
+                                                        fontSize = dimens.textBase,
+                                                        color = mutedColor
                                                     )
                                                 }
-                                            }
-                                        }
 
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                                Spacer(modifier = Modifier.height(10.dp))
 
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Person,
-                                                contentDescription = null,
-                                                tint = mutedColor,
-                                                modifier = Modifier.size(dimens.iconSm)
-                                            )
-                                            Spacer(modifier = Modifier.width(10.dp))
-                                            Text(
-                                                text = note.account,
-                                                fontSize = dimens.textBase,
-                                                color = mutedColor
-                                            )
-                                        }
+                                                val pwd = note.password.orEmpty()
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Key,
+                                                            contentDescription = null,
+                                                            tint = mutedColor,
+                                                            modifier = Modifier.size(dimens.iconSm)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(10.dp))
+                                                        Text(
+                                                            text = if (isPwdVisible) pwd else "••••••••",
+                                                            fontSize = dimens.textBase,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            color = mutedColor
+                                                        )
+                                                    }
+                                                    if (allowPasswordCopy && isPwdVisible && pwd.isNotEmpty()) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.ContentCopy,
+                                                            contentDescription = s.cdCopyPassword,
+                                                            tint = mutedColor,
+                                                            modifier = Modifier
+                                                                .size(dimens.iconBase)
+                                                                .jellyClickable { onCopyPassword(pwd) }
+                                                        )
+                                                    }
+                                                }
 
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                                val extra = note.extra.orEmpty()
+                                                if (isExp && extra.isNotBlank()) {
+                                                    Spacer(modifier = Modifier.height(15.dp))
+                                                    val dashColor = if (isDark) MaterialTheme.colorScheme.outline else Color(0xFFE5E5EA)
+                                                    Canvas(modifier = Modifier.fillMaxWidth().height(1.dp)) {
+                                                        drawLine(
+                                                            color = dashColor,
+                                                            start = Offset.Zero,
+                                                            end = Offset(size.width, 0f),
+                                                            strokeWidth = 1.dp.toPx(),
+                                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.height(15.dp))
+                                                    Text(
+                                                        text = extra,
+                                                        fontSize = dimens.textSm,
+                                                        color = mutedColor,
+                                                        lineHeight = dimens.textSm * 1.6f
+                                                    )
+                                                }
 
-                                        val pwd = note.password.orEmpty()
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Key,
-                                                    contentDescription = null,
-                                                    tint = mutedColor,
-                                                    modifier = Modifier.size(dimens.iconSm)
-                                                )
-                                                Spacer(modifier = Modifier.width(10.dp))
-                                                Text(
-                                                    text = if (isPwdVisible) pwd else "••••••••",
-                                                    fontSize = dimens.textBase,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    color = mutedColor
-                                                )
-                                            }
-                                            if (allowPasswordCopy && isPwdVisible && pwd.isNotEmpty()) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.ContentCopy,
-                                                    contentDescription = "复制密码",
-                                                    tint = mutedColor,
-                                                    modifier = Modifier
-                                                        .size(dimens.iconBase)
-                                                        .jellyClickable { onCopyPassword(pwd) }
-                                                )
-                                            }
-                                        }
-
-                                        val extra = note.extra.orEmpty()
-                                        if (isExp && extra.isNotBlank()) {
-                                            Spacer(modifier = Modifier.height(15.dp))
-                                            val dashColor = if (isDark) MaterialTheme.colorScheme.outline else Color(0xFFE5E5EA)
-                                            Canvas(modifier = Modifier.fillMaxWidth().height(1.dp)) {
-                                                drawLine(
-                                                    color = dashColor,
-                                                    start = Offset.Zero,
-                                                    end = Offset(size.width, 0f),
-                                                    strokeWidth = 1.dp.toPx(),
-                                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.height(15.dp))
-                                            Text(
-                                                text = extra,
-                                                fontSize = dimens.textSm,
-                                                color = mutedColor,
-                                                lineHeight = dimens.textSm * 1.6f
-                                            )
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
-                                            horizontalArrangement = Arrangement.End,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isPwdVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                                contentDescription = "显隐密码",
-                                                tint = mutedColor,
-                                                modifier = Modifier
-                                                    .size(dimens.iconBase)
-                                                    .jellyClickable { onTogglePasswordVisibility(note.id) }
-                                            )
-                                            if (extra.isNotBlank()) {
-                                                Spacer(modifier = Modifier.width(15.dp))
-                                                Icon(
-                                                    imageVector = if (isExp) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                                    contentDescription = "展开附加信息",
-                                                    tint = mutedColor,
-                                                    modifier = Modifier
-                                                        .size(dimens.iconLg)
-                                                        .jellyClickable { onToggleCardExpand(note.id) }
-                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
+                                                    horizontalArrangement = Arrangement.End,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isPwdVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                        contentDescription = if (isPwdVisible) s.cdHidePassword else s.cdShowPassword,
+                                                        tint = mutedColor,
+                                                        modifier = Modifier
+                                                            .size(dimens.iconBase)
+                                                            .jellyClickable { onTogglePasswordVisibility(note.id) }
+                                                    )
+                                                    if (extra.isNotBlank()) {
+                                                        Spacer(modifier = Modifier.width(15.dp))
+                                                        Icon(
+                                                            imageVector = if (isExp) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                            contentDescription = s.cardLabelExtra,
+                                                            tint = mutedColor,
+                                                            modifier = Modifier
+                                                                .size(dimens.iconLg)
+                                                                .jellyClickable { onToggleCardExpand(note.id) }
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -465,7 +936,166 @@ fun VaultCategoryScreen(
             }
         }
     }
+    }
+}
 
+/**
+ * 仓库排序图标：
+ * - "title_az" 使用系统 SortByAlpha
+ * - "created_desc" / "created_asc" 使用系统无衬线粗体 "NEW" 与实心三角箭头组成均衡方形，严格对齐筛选图标尺寸
+ */
+@Composable
+private fun VaultSortOrderIcon(
+    sortMode: String,
+    tint: Color,
+    size: Dp
+) {
+    if (sortMode == "title_az") {
+        Icon(
+            imageVector = Icons.Rounded.SortByAlpha,
+            contentDescription = LocalAppStrings.current.cdVaultSortMode,
+            tint = tint,
+            modifier = Modifier.size(size)
+        )
+        return
+    }
+    val isNewToOld = sortMode == "created_desc"
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val fontSizeSp = with(density) { (size * 0.40f).toSp() }
+    val newStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Black,
+        fontSize = fontSizeSp,
+        letterSpacing = (-0.3).sp,
+        color = tint
+    )
+    val measuredNew = remember(fontSizeSp) { textMeasurer.measure("NEW", style = newStyle) }
+    val arrowPath = remember { Path() }
+
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val arrowW = w * 0.44f
+        val arrowH = h * 0.25f
+        val centerX = w / 2f
+
+        arrowPath.reset()
+        if (isNewToOld) {
+            val topY = h * 0.08f
+            arrowPath.moveTo(centerX, topY)
+            arrowPath.lineTo(centerX + arrowW / 2f, topY + arrowH)
+            arrowPath.lineTo(centerX - arrowW / 2f, topY + arrowH)
+            arrowPath.close()
+        } else {
+            val bottomY = h * 0.92f
+            arrowPath.moveTo(centerX - arrowW / 2f, bottomY - arrowH)
+            arrowPath.lineTo(centerX + arrowW / 2f, bottomY - arrowH)
+            arrowPath.lineTo(centerX, bottomY)
+            arrowPath.close()
+        }
+        drawPath(path = arrowPath, color = tint)
+
+        val textX = ((w - measuredNew.size.width) / 2f).coerceAtLeast(0f)
+        val textY = if (isNewToOld) {
+            (h * 0.94f - measuredNew.size.height).coerceAtLeast(h * 0.36f)
+        } else {
+            (h * 0.06f).coerceAtMost(h * 0.64f - measuredNew.size.height)
+        }
+        drawText(
+            textLayoutResult = measuredNew,
+            color = tint,
+            topLeft = Offset(textX, textY)
+        )
+    }
+}
+
+@Composable
+private fun VaultQuickFilterToggle(
+    icon: ImageVector,
+    contentDescription: String,
+    checked: Boolean,
+    accentColor: Color,
+    isDark: Boolean,
+    onToggle: () -> Unit
+) {
+    val dimens = LocalLaClaveDimens.current
+    val bgAlpha by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "vault_filter_bg_alpha"
+    )
+    val iconProgress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = 180,
+            delayMillis = if (checked) 35 else 0,
+            easing = FastOutSlowInEasing
+        ),
+        label = "vault_filter_fg_prog"
+    )
+    val iconColor = lerp(accentColor, onAccentColor(isDark), iconProgress)
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(accentColor.copy(alpha = bgAlpha))
+            .jellyClickable(onClick = onToggle),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconColor,
+            modifier = Modifier.size(dimens.iconSm)
+        )
+    }
+}
+
+@Composable
+private fun VaultSortMenuRow(
+    sortMode: String,
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    primaryText: Color,
+    onClick: () -> Unit
+) {
+    val dimens = LocalLaClaveDimens.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            VaultSortOrderIcon(
+                sortMode = sortMode,
+                tint = if (selected) accentColor else primaryText.copy(alpha = 0.72f),
+                size = 16.dp
+            )
+            Text(
+                text = label,
+                fontSize = dimens.textSm,
+                fontWeight = LaClaveBoldWeight,
+                color = if (selected) accentColor else primaryText,
+                maxLines = 1
+            )
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -491,6 +1121,7 @@ fun VaultCategoryDialogs(
     val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
     val primaryTextColor = if (isDark) MaterialTheme.colorScheme.onSurface else Color.Black
     val cancelBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF5F5F7)
+    val s = LocalAppStrings.current
     val categoryColorMap = remember(notes) {
         val map = linkedMapOf<String, String>()
         notes.forEach { n ->
@@ -523,7 +1154,7 @@ fun VaultCategoryDialogs(
             contentPadding = 25.dp
         ) {
             Text(
-                text = "修改分类属性",
+                text = s.vaultEditCategoryTitle,
                 fontSize = dimens.textLg,
                 fontWeight = LaClaveBoldWeight,
                 color = primaryTextColor,
@@ -531,17 +1162,38 @@ fun VaultCategoryDialogs(
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(15.dp))
+            val isNameLengthValid = VaultLayoutPolicy.isValidCategoryNameLength(
+                candidate = nameInput,
+                originalName = null,
+                languageCode = s.language.code
+            )
+            val canSaveCategory = editVisible && nameInput.trim().isNotEmpty() && isNameLengthValid
+            val saveBtnBg by animateColorAsState(
+                targetValue = if (canSaveCategory) parseHexColor(colorInput, isDark = isDark) else cancelBg,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "cat_edit_save_bg"
+            )
+            val saveBtnText by animateColorAsState(
+                targetValue = if (canSaveCategory) onAccentColor(isDark) else mutedColor,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "cat_edit_save_text"
+            )
             LaClaveInputBox(
                 value = nameInput,
-                onValueChange = {
+                onValueChange = { next ->
                     if (editVisible) {
-                        if (it.length <= 5) nameInput = it
-                        else onShowAlert("分类名称最多只能输入 5 个字")
+                        val wasValid = VaultLayoutPolicy.isValidCategoryNameLength(nameInput, null, s.language.code)
+                        val nowValid = VaultLayoutPolicy.isValidCategoryNameLength(next, null, s.language.code)
+                        nameInput = next
+                        if (wasValid && !nowValid) {
+                            onShowAlert(s.vaultCategoryNameTooLong)
+                        }
                     }
                 },
-                placeholder = "分类名称",
+                placeholder = s.vaultCategoryNamePlaceholder,
                 isDark = isDark,
                 enabled = editVisible,
+                isError = !isNameLengthValid,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(15.dp))
@@ -549,7 +1201,7 @@ fun VaultCategoryDialogs(
                 selectedColorHex = colorInput,
                 disabledColors = disabledColors,
                 onSelectColor = { if (editVisible) colorInput = it },
-                onDisabledClick = { if (editVisible) onShowAlert("已被其他分类占用") },
+                onDisabledClick = { if (editVisible) onShowAlert(s.vaultColorOccupied) },
                 isDark = isDark,
                 showBorder = false
             )
@@ -567,18 +1219,18 @@ fun VaultCategoryDialogs(
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("取消", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight, color = mutedColor)
+                    Text(s.cancel, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight, color = mutedColor)
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(parseHexColor(colorInput, isDark = isDark))
-                        .jellyClickable(enabled = editVisible) { onSaveCategoryEdit(activeEditCat, nameInput, colorInput) }
+                        .background(saveBtnBg)
+                        .jellyClickable(enabled = canSaveCategory) { onSaveCategoryEdit(activeEditCat, nameInput, colorInput) }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("保存修改", fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight, color = onAccentColor(isDark))
+                    Text(s.saveChanges, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight, color = saveBtnText)
                 }
             }
         }
@@ -599,7 +1251,7 @@ fun VaultCategoryDialogs(
             contentPadding = 25.dp
         ) {
             Text(
-                text = "转移到其他分类",
+                text = s.vaultQuickMoveTitle,
                 fontSize = dimens.textXl,
                 fontWeight = FontWeight.Black,
                 textAlign = TextAlign.Center,
@@ -654,7 +1306,7 @@ fun VaultCategoryDialogs(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "取消",
+                    text = s.cancel,
                     fontSize = dimens.textBase,
                     fontWeight = LaClaveBoldWeight,
                     color = primaryTextColor

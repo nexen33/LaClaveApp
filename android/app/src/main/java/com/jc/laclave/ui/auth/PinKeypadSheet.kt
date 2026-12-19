@@ -47,10 +47,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.jc.laclave.ui.components.LaClaveHaptics
 import com.jc.laclave.ui.components.jellyClickable
+import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.state.PinDialogState
 import com.jc.laclave.ui.state.PinModalMode
 import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
@@ -107,7 +110,7 @@ fun PinKeypadSheet(
 
     val displayState = if (state.isOpen) state else latchedState
     val isInteractive = state.isOpen
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val activeLen = if (displayState.mode == PinModalMode.FORCE_CHANGE_OLD) pinLength else (displayState.targetLength ?: pinLength)
     val isLaunchVerify = displayState.mode == PinModalMode.VERIFY_LAUNCH
@@ -143,21 +146,27 @@ fun PinKeypadSheet(
         if (isLockedOut) inputPin = ""
     }
 
+    val s = LocalAppStrings.current
     val (title, subtitle, icon, rawIconTint) = when (displayState.mode) {
         PinModalMode.VERIFY_LAUNCH -> if (isLockedOut) {
-            Quad("安全验证", "安全锁定中，请等待 $remainingSeconds 秒后重试", Icons.Rounded.Timer, Color(0xFFFF3B30))
+            Quad(s.pinTitleVerifyLaunch, s.pinSubtitleLockedOut(remainingSeconds), Icons.Rounded.Timer, Color(0xFFFF3B30))
         } else {
-            Quad("安全验证", "请输入访问密码解锁", Icons.Rounded.Security, Color(0xFF007AFF))
+            Quad(s.pinTitleVerifyLaunch, s.pinSubtitleEnterToUnlock, Icons.Rounded.Security, Color(0xFF007AFF))
+        }
+        PinModalMode.VERIFY_OPEN_EXPORT -> if (isLockedOut) {
+            Quad(s.pinTitleVerifyOpenExport, s.pinSubtitleLockedOut(remainingSeconds), Icons.Rounded.Timer, Color(0xFFFF3B30))
+        } else {
+            Quad(s.pinTitleVerifyOpenExport, s.pinSubtitleConfirmOpenExport, Icons.Rounded.Security, Color(0xFFFF9500))
         }
         PinModalMode.CHANGE_OLD, PinModalMode.FORCE_CHANGE_OLD -> if (isLockedOut) {
-            Quad("验证原密码", "安全锁定中，请等待 $remainingSeconds 秒后重试", Icons.Rounded.Timer, Color(0xFFFF3B30))
+            Quad(s.pinTitleVerifyOld, s.pinSubtitleLockedOut(remainingSeconds), Icons.Rounded.Timer, Color(0xFFFF3B30))
         } else {
-            Quad("验证原密码", "修改前请先验证", Icons.Rounded.LockOpen, Color(0xFF007AFF))
+            Quad(s.pinTitleVerifyOld, s.pinSubtitleVerifyBeforeChange, Icons.Rounded.LockOpen, Color(0xFF007AFF))
         }
         PinModalMode.CHANGE_NEW, PinModalMode.FORCE_CHANGE_NEW ->
-            Quad("设置新密码", "请输入新的 $activeLen 位密码", Icons.Rounded.FiberNew, Color(0xFFFFCC00))
+            Quad(s.pinTitleSetNew, s.pinSubtitleEnterNewDigits(activeLen), Icons.Rounded.FiberNew, Color(0xFFFFCC00))
         PinModalMode.CHANGE_CONFIRM, PinModalMode.FORCE_CHANGE_CONFIRM ->
-            Quad("确认新密码", "请再次输入以确认", Icons.Rounded.CheckCircle, Color(0xFF4CD964))
+            Quad(s.pinTitleConfirmNew, s.pinSubtitleConfirmAgain, Icons.Rounded.CheckCircle, Color(0xFF4CD964))
     }
     val iconTint = if (isLaunchVerify) rawIconTint else adaptAccentColor(rawIconTint, isDark)
     val errorColor = if (isLaunchVerify) Color(0xFFFF3B30) else adaptAccentColor(Color(0xFFFF3B30), isDark)
@@ -208,7 +217,7 @@ fun PinKeypadSheet(
 
     val pushDigit: (Int) -> Unit = { digit ->
         if (isInteractive && !isLockedOut && !displayState.isVerifying && !isErrorFlashing && inputPin.length < activeLen) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            LaClaveHaptics.tick(view)
             val next = inputPin + digit.toString()
             inputPin = next
             if (next.length == activeLen) {
@@ -281,7 +290,7 @@ fun PinKeypadSheet(
                         if (shouldShowHint) {
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "初始密码 1234，请尽快修改！",
+                                text = s.pinDefaultHint,
                                 fontSize = dimens.textSm,
                                 fontWeight = LaClaveBoldWeight,
                                 color = adaptAccentColor(Color(0xFFFF9500), isDark || isLaunchVerify)
@@ -379,7 +388,7 @@ fun PinKeypadSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                                        contentDescription = "退格",
+                                        contentDescription = s.cdBackspace,
                                         tint = primaryText,
                                         modifier = Modifier.size(dimens.iconLg)
                                     )
@@ -399,7 +408,7 @@ fun PinKeypadSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = cancelLabel ?: if (isLaunchVerify) "退出 App" else "取消操作",
+                                text = cancelLabel ?: if (isLaunchVerify) s.pinExitApp else s.pinCancelAction,
                                 fontSize = dimens.textBase,
                                 fontWeight = LaClaveBoldWeight,
                                 color = primaryText

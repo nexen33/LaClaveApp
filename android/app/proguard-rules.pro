@@ -2,6 +2,10 @@
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations
 -keep class com.jc.laclave.core.crypto.** { *; }
 -keepclassmembers class com.jc.laclave.core.crypto.** { *; }
+-keep class com.jc.laclave.core.totp.** { *; }
+-keepclassmembers class com.jc.laclave.core.totp.** { *; }
+-keep class zxingcpp.** { *; }
+-keepclassmembers class zxingcpp.** { *; }
 -keep class com.jc.laclave.data.db.** { *; }
 -keepclassmembers class com.jc.laclave.data.db.** { *; }
 -keep class com.jc.laclave.autofill.** { *; }

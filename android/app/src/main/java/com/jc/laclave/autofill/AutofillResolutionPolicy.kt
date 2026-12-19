@@ -2,6 +2,7 @@ package com.jc.laclave.autofill
 
 import com.jc.laclave.core.autofill.AutofillMatchResult
 import com.jc.laclave.core.autofill.ParsedAutofillTarget
+import com.jc.laclave.ui.i18n.AppStringsRegistry
 import com.jc.laclave.core.autofill.UriNormalizer
 import com.jc.laclave.core.crypto.PassNoteDto
 import java.util.concurrent.atomic.AtomicInteger
@@ -64,17 +65,18 @@ object AutofillResolutionPolicy {
         hasConfiguredMatch: Boolean,
         onlyBoundEnabled: Boolean
     ): AutofillAuthPromptStrategy {
+        val s = AppStringsRegistry.current
         return when {
             hasConfiguredMatch -> AutofillAuthPromptStrategy.ShowAuth(
-                inlineTitle = "解锁 La Clave 以填充",
-                dropdownTitle = "使用 La Clave 填充",
-                dropdownSubtitle = "轻触验证解锁本地密码本"
+                inlineTitle = s.afInlineUnlockTitle,
+                dropdownTitle = s.afDropdownUnlockTitle,
+                dropdownSubtitle = s.afDropdownUnlockSubtitle
             )
             onlyBoundEnabled -> AutofillAuthPromptStrategy.Silent
             else -> AutofillAuthPromptStrategy.ShowAuth(
-                inlineTitle = "解锁 La Clave 关联填充",
-                dropdownTitle = "使用 La Clave 关联填充",
-                dropdownSubtitle = "轻触验证并关联本地账号"
+                inlineTitle = s.afInlineLinkFillTitle,
+                dropdownTitle = s.afDropdownLinkFillTitle,
+                dropdownSubtitle = s.afDropdownLinkFillSubtitle
             )
         }
     }

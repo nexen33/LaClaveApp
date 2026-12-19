@@ -26,11 +26,11 @@ object LegacyOpenSslDecryptor {
         val rawBytes = try {
             Base64.decode(ciphertextBase64.trim())
         } catch (_: Exception) {
-            throw IllegalArgumentException("旧版格式解密失败：密文编码无效")
+            throw IllegalArgumentException(com.jc.laclave.ui.i18n.AppStringsRegistry.current.errLegacyInvalidEncoding)
         }
 
         if (rawBytes.size <= 16 || !rawBytes.copyOfRange(0, 8).contentEquals(OPENSSL_SALTED_HEADER)) {
-            throw IllegalArgumentException("旧版格式解密失败：缺少 Salted__ 头部标识")
+            throw IllegalArgumentException(com.jc.laclave.ui.i18n.AppStringsRegistry.current.errLegacyMissingHeader)
         }
 
         val salt = rawBytes.copyOfRange(8, 16)
@@ -59,13 +59,13 @@ object LegacyOpenSslDecryptor {
 
             val jsonText = String(plainBytes, Charsets.UTF_8)
             if (jsonText.isBlank()) {
-                throw IllegalArgumentException("解密结果为空，密钥错误")
+                throw IllegalArgumentException(com.jc.laclave.ui.i18n.AppStringsRegistry.current.errLegacyEmptyResult)
             }
             CryptoJson.compact.decodeFromString<List<PassNoteDto>>(jsonText)
         } catch (e: IllegalArgumentException) {
             throw e
         } catch (_: Exception) {
-            throw IllegalArgumentException("旧版格式解密失败：密钥错误或备份文件损坏")
+            throw IllegalArgumentException(com.jc.laclave.ui.i18n.AppStringsRegistry.current.errLegacyDecryptFailed)
         } finally {
             AesGcmCipher.wipe(pwdBytes)
             AesGcmCipher.wipe(d1)

@@ -8,6 +8,8 @@ import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BlendMode
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -29,6 +31,8 @@ import com.jc.laclave.MainActivity
 import com.jc.laclave.R
 import com.jc.laclave.core.autofill.ParsedAutofillForm
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.totp.OtpAuthParser
+import com.jc.laclave.core.totp.TotpGenerator
 
 /**
  * Autofill UI 呈现工厂：
@@ -42,6 +46,9 @@ object AutofillPresentationFactory {
 
     @Volatile
     private var cachedCircularIconBitmap: Bitmap? = null
+
+    @Volatile
+    private var cachedTotpBadgeBitmap: Bitmap? = null
 
     /**
      * 将应用图标离屏裁剪为 64×64 纯圆形 Bitmap（进程级缓存），
@@ -75,6 +82,93 @@ object AutofillPresentationFactory {
         }
     }
 
+    /**
+     * 绘制 64×64 主题青绿色圆形 TOTP（TO/TP）离线图标缓存，配合 BlendMode.DST 在深浅键盘均可识别
+     */
+    private fun getCircularTotpBadgeBitmap(): Bitmap {
+        cachedTotpBadgeBitmap?.let { return it }
+        return synchronized(this) {
+            cachedTotpBadgeBitmap?.let { return@synchronized it }
+            val bitmap = Bitmap.createBitmap(
+                INLINE_ICON_SIZE_PX,
+                INLINE_ICON_SIZE_PX,
+                Bitmap.Config.ARGB_8888
+            )
+            val canvas = Canvas(bitmap)
+            val radius = INLINE_ICON_SIZE_PX / 2f
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#4DB6AC")
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(radius, radius, radius, bgPaint)
+
+            val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            // 将 24x24 TO/TP 矢量几何等比缩放到 38x38 居中绘制于圆内
+            val scale = 38f / 24f
+            val offset = (INLINE_ICON_SIZE_PX - 38f) / 2f
+            fun sx(x: Float) = offset + x * scale
+            fun sy(y: Float) = offset + y * scale
+
+            val glyphPath = Path().apply {
+                fillType = Path.FillType.EVEN_ODD
+                // 上左 T
+                moveTo(sx(2.0f), sy(2.0f))
+                lineTo(sx(10.5f), sy(2.0f))
+                lineTo(sx(10.5f), sy(4.35f))
+                lineTo(sx(7.45f), sy(4.35f))
+                lineTo(sx(7.45f), sy(10.8f))
+                lineTo(sx(5.05f), sy(10.8f))
+                lineTo(sx(5.05f), sy(4.35f))
+                lineTo(sx(2.0f), sy(4.35f))
+                close()
+                // 上右 O（外环 + 内孔）
+                moveTo(sx(17.0f), sy(1.85f))
+                cubicTo(sx(19.95f), sy(1.85f), sx(22.0f), sy(3.72f), sx(22.0f), sy(6.4f))
+                cubicTo(sx(22.0f), sy(9.08f), sx(19.95f), sy(10.95f), sx(17.0f), sy(10.95f))
+                cubicTo(sx(14.05f), sy(10.95f), sx(12.0f), sy(9.08f), sx(12.0f), sy(6.4f))
+                cubicTo(sx(12.0f), sy(3.72f), sx(14.05f), sy(1.85f), sx(17.0f), sy(1.85f))
+                close()
+                moveTo(sx(17.0f), sy(4.05f))
+                cubicTo(sx(15.48f), sy(4.05f), sx(14.45f), sy(5.0f), sx(14.45f), sy(6.4f))
+                cubicTo(sx(14.45f), sy(7.8f), sx(15.48f), sy(8.75f), sx(17.0f), sy(8.75f))
+                cubicTo(sx(18.52f), sy(8.75f), sx(19.55f), sy(7.8f), sx(19.55f), sy(6.4f))
+                cubicTo(sx(19.55f), sy(5.0f), sx(18.52f), sy(4.05f), sx(17.0f), sy(4.05f))
+                close()
+                // 下左 T
+                moveTo(sx(2.0f), sy(13.2f))
+                lineTo(sx(10.5f), sy(13.2f))
+                lineTo(sx(10.5f), sy(15.55f))
+                lineTo(sx(7.45f), sy(15.55f))
+                lineTo(sx(7.45f), sy(22.0f))
+                lineTo(sx(5.05f), sy(22.0f))
+                lineTo(sx(5.05f), sy(15.55f))
+                lineTo(sx(2.0f), sy(15.55f))
+                close()
+                // 下右 P（外轮廓 + 内孔）
+                moveTo(sx(12.6f), sy(13.2f))
+                lineTo(sx(17.75f), sy(13.2f))
+                cubicTo(sx(20.15f), sy(13.2f), sx(21.7f), sy(14.42f), sx(21.7f), sy(16.4f))
+                cubicTo(sx(21.7f), sy(18.38f), sx(20.15f), sy(19.6f), sx(17.75f), sy(19.6f))
+                lineTo(sx(15.05f), sy(19.6f))
+                lineTo(sx(15.05f), sy(22.0f))
+                lineTo(sx(12.6f), sy(22.0f))
+                close()
+                moveTo(sx(15.05f), sy(15.32f))
+                lineTo(sx(15.05f), sy(17.48f))
+                lineTo(sx(17.55f), sy(17.48f))
+                cubicTo(sx(18.6f), sy(17.48f), sx(19.22f), sy(17.06f), sx(19.22f), sy(16.4f))
+                cubicTo(sx(19.22f), sy(15.74f), sx(18.6f), sy(15.32f), sx(17.55f), sy(15.32f))
+                close()
+            }
+            canvas.drawPath(glyphPath, glyphPaint)
+            cachedTotpBadgeBitmap = bitmap
+            bitmap
+        }
+    }
+
     fun buildDropdownPresentation(
         packageName: String,
         title: String,
@@ -93,7 +187,8 @@ object AutofillPresentationFactory {
         index: Int,
         title: String,
         subtitle: String,
-        inlineEnabled: Boolean
+        inlineEnabled: Boolean,
+        isTotpOnly: Boolean = false
     ): InlinePresentation? {
         if (!inlineEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.R || inlineRequest == null) {
             return null
@@ -113,9 +208,15 @@ object AutofillPresentationFactory {
             attributionFlags
         )
 
-        val startIcon = (getCircularAppIconBitmap(context)?.let { Icon.createWithBitmap(it) }
-            ?: Icon.createWithResource(context, R.mipmap.ic_launcher_round)).apply {
-            setTintBlendMode(BlendMode.DST)
+        val startIcon = if (isTotpOnly) {
+            Icon.createWithBitmap(getCircularTotpBadgeBitmap()).apply {
+                setTintBlendMode(BlendMode.DST)
+            }
+        } else {
+            (getCircularAppIconBitmap(context)?.let { Icon.createWithBitmap(it) }
+                ?: Icon.createWithResource(context, R.mipmap.ic_launcher_round)).apply {
+                setTintBlendMode(BlendMode.DST)
+            }
         }
         val contentBuilder = InlineSuggestionUi.newContentBuilder(attributionIntent)
             .setStartIcon(startIcon)
@@ -133,11 +234,11 @@ object AutofillPresentationFactory {
         sourceLabel: String? = null,
         compatBrowserInvisibleSave: Boolean = false
     ): SaveInfo? {
-        if (!savePromptEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.P || form.target == null) {
+        if (form.isOtpOnlyForm || !savePromptEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.P || form.target == null) {
             return null
         }
         val cleanSource = sourceLabel?.trim()?.takeIf { it.isNotEmpty() }
-        val description = cleanSource?.let { "来自「$it」的一组账号信息" }
+        val description = cleanSource?.let { com.jc.laclave.ui.i18n.AppStringsRegistry.current.afSaveUiDescription(it) }
         val effectivePwdId = form.passwordAutofillId ?: form.newPasswordAutofillId
         if (effectivePwdId != null && form.hasStrongPasswordSignal && !form.isStandaloneShortNumericPin) {
             val saveType = SaveInfo.SAVE_DATA_TYPE_PASSWORD or
@@ -175,9 +276,10 @@ object AutofillPresentationFactory {
         inlineRequest: InlineSuggestionsRequest?,
         inlineEnabled: Boolean,
         saveInfo: SaveInfo? = null,
-        inlineTitle: String = "解锁 La Clave 以填充",
-        dropdownTitle: String = "使用 La Clave 填充",
-        dropdownSubtitle: String = "轻触验证解锁本地密码本"
+        inlineTitle: String = com.jc.laclave.ui.i18n.AppStringsRegistry.ensureLoaded(context).afInlineUnlockTitle,
+        dropdownTitle: String = com.jc.laclave.ui.i18n.AppStringsRegistry.current.afDropdownUnlockTitle,
+        dropdownSubtitle: String = com.jc.laclave.ui.i18n.AppStringsRegistry.current.afDropdownUnlockSubtitle,
+        isTotpOnly: Boolean = false
     ): FillResponse {
         val dropdown = buildDropdownPresentation(context.packageName, dropdownTitle, dropdownSubtitle)
         val inline = buildInlinePresentation(
@@ -186,7 +288,8 @@ object AutofillPresentationFactory {
             index = 0,
             title = inlineTitle,
             subtitle = "",
-            inlineEnabled = inlineEnabled
+            inlineEnabled = inlineEnabled,
+            isTotpOnly = isTotpOnly
         )
 
         val builder = FillResponse.Builder()
@@ -243,9 +346,16 @@ object AutofillPresentationFactory {
         val presentation = buildDropdownPresentation(
             packageName = context.packageName,
             title = note.title,
-            subtitle = note.account.ifBlank { "La Clave 凭据" }
+            subtitle = note.account.ifBlank { com.jc.laclave.ui.i18n.AppStringsRegistry.current.afCredentialFallbackSub }
         )
         val password = note.password.orEmpty()
+        val liveTotpCode = if (form.otpAutofillIds.isNotEmpty()) {
+            note.totpUri?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                OtpAuthParser.parseOtpAuthUri(raw)?.let { cfg ->
+                    TotpGenerator.generateSnapshot(cfg)?.code
+                }
+            }
+        } else null
         var fieldCount = 0
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -290,6 +400,9 @@ object AutofillPresentationFactory {
                     fieldCount++
                 }
             }
+            if (!liveTotpCode.isNullOrEmpty()) {
+                fieldCount += fillOtpFieldsApi33(builder, fieldPresentations, form.otpAutofillIds, liveTotpCode)
+            }
             return if (fieldCount > 0) builder.build() else null
         }
 
@@ -316,7 +429,96 @@ object AutofillPresentationFactory {
                 fieldCount++
             }
         }
+        if (!liveTotpCode.isNullOrEmpty()) {
+            fieldCount += fillOtpFieldsLegacy(builder, form.otpAutofillIds, liveTotpCode)
+        }
         return if (fieldCount > 0) builder.build() else null
+    }
+
+    /**
+     * 专用 OTP 页面回填 Dataset：仅填充 OTP 目标节点（支持单框全填与 6 格拆分逐位填入）
+     */
+    fun buildTotpFillDataset(
+        context: Context,
+        otpAutofillIds: List<AutofillId>,
+        note: PassNoteDto,
+        code: String
+    ): Dataset? {
+        if (otpAutofillIds.isEmpty() || code.isEmpty()) return null
+        val presentation = buildDropdownPresentation(
+            packageName = context.packageName,
+            title = "${note.title} · TOTP",
+            subtitle = note.account.ifBlank { com.jc.laclave.ui.i18n.AppStringsRegistry.current.afTotpFallbackSub }
+        )
+        var fieldCount = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val builder = Dataset.Builder()
+            val fieldPresentations = Presentations.Builder()
+                .setMenuPresentation(presentation)
+                .build()
+            fieldCount = fillOtpFieldsApi33(builder, fieldPresentations, otpAutofillIds, code)
+            return if (fieldCount > 0) builder.build() else null
+        }
+
+        @Suppress("DEPRECATION")
+        val builder = Dataset.Builder(presentation)
+        fieldCount = fillOtpFieldsLegacy(builder, otpAutofillIds, code)
+        return if (fieldCount > 0) builder.build() else null
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun fillOtpFieldsApi33(
+        builder: Dataset.Builder,
+        fieldPresentations: Presentations,
+        otpAutofillIds: List<AutofillId>,
+        code: String
+    ): Int {
+        if (otpAutofillIds.isEmpty() || code.isEmpty()) return 0
+        var count = 0
+        if (otpAutofillIds.size == 1) {
+            builder.setField(
+                otpAutofillIds[0],
+                Field.Builder()
+                    .setValue(AutofillValue.forText(code))
+                    .setPresentations(fieldPresentations)
+                    .build()
+            )
+            count = 1
+        } else {
+            otpAutofillIds.forEachIndexed { idx, id ->
+                val ch = code.getOrNull(idx)?.toString() ?: return@forEachIndexed
+                builder.setField(
+                    id,
+                    Field.Builder()
+                        .setValue(AutofillValue.forText(ch))
+                        .setPresentations(fieldPresentations)
+                        .build()
+                )
+                count++
+            }
+        }
+        return count
+    }
+
+    @Suppress("DEPRECATION")
+    private fun fillOtpFieldsLegacy(
+        builder: Dataset.Builder,
+        otpAutofillIds: List<AutofillId>,
+        code: String
+    ): Int {
+        if (otpAutofillIds.isEmpty() || code.isEmpty()) return 0
+        var count = 0
+        if (otpAutofillIds.size == 1) {
+            builder.setValue(otpAutofillIds[0], AutofillValue.forText(code))
+            count = 1
+        } else {
+            otpAutofillIds.forEachIndexed { idx, id ->
+                val ch = code.getOrNull(idx)?.toString() ?: return@forEachIndexed
+                builder.setValue(id, AutofillValue.forText(ch))
+                count++
+            }
+        }
+        return count
     }
 }
 
