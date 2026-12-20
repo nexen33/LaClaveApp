@@ -15,11 +15,13 @@
 > *"Salted. Hashed. Locked."*
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/b2c86cb1-e05e-4b7b-aee2-709415b668c2" width="76" height="76" alt="La Clave Logo" />
+  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.3.0/La.Clave_v1.3.0_release.apk"><img src="https://img.shields.io/badge/点击下载-La_Clave_最新安装包-69969C?style=for-the-badge&logo=android&logoColor=white" height="26" alt="下载安装包" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.3.0/La.Clave_v1.3.0_release.apk"><img src="https://img.shields.io/badge/点击下载-La_Clave_最新安装包-69969C?style=for-the-badge&logo=android&logoColor=white" height="26" alt="下载安装包" /></a>
+  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.3.0/La.Clave_v1.3.0_release.apk">
+    <img src="https://github.com/user-attachments/assets/96cf4e8c-c74a-4314-b18e-6702083ae517" width="100%" alt="La Clave v1.3.0" />
+  </a>
 </p>
 
 ---
@@ -212,7 +214,7 @@
 ---
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/839f4af8-f520-4c83-ab17-3f147d72612f" width="1200" />
+  <img src="https://github.com/user-attachments/assets/839f4af8-f520-4c83-ab17-3f147d72612f" width="100%" />
 </p>
 
 <p align="center">
