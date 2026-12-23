@@ -24,3 +24,6 @@
 *.svg text
 *.jar binary
 *.aar binary
+
+# Exclude GitHub Pages site from GitHub Linguist language statistics
+docs/** linguist-documentation
