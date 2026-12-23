@@ -1125,7 +1125,9 @@
       previewIO.observe(stageEl);
     }
 
-    if (showcaseCard) {
+    // 仅在桌面鼠标设备上启用悬停暂停，防止手机端轻点手机框触发合成 mouseenter 误打断自动轮播
+    const canHover = window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    if (showcaseCard && canHover) {
       showcaseCard.addEventListener("mouseenter", () => {
         isAutoPausedByHover = true;
         clearAutoTimers();
@@ -1134,9 +1136,6 @@
         isAutoPausedByHover = false;
         scheduleAutoAdvance();
       });
-      showcaseCard.addEventListener("touchstart", () => {
-        pauseForUserTakeover();
-      }, { passive: true });
     }
 
     document.addEventListener("visibilitychange", () => {
