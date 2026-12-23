@@ -689,7 +689,7 @@
           <span class="phone-btn-pwr" aria-hidden="true"></span>
           <div class="phone-screen-wrap">
             <div class="phone-notch" aria-hidden="true"></div>
-            <img src="${SCREENS_BASE + screenFile}" alt="${caption}" decoding="async" draggable="false" />
+            <img src="${SCREENS_BASE + screenFile}" width="720" height="1600" alt="${caption}" decoding="async" draggable="false" />
             <div class="phone-glare" aria-hidden="true"></div>
           </div>
           ${capHtml}
@@ -790,6 +790,20 @@
       }
     }
 
+    function ensureCurrentSlideFits() {
+      if (!stageEl || window.innerWidth > 980) return;
+      const cur = stageEl.querySelector(".slide-content");
+      if (!cur) return;
+      const prevH = cur.style.height;
+      cur.style.height = "auto";
+      const realH = Math.ceil(cur.getBoundingClientRect().height + 24);
+      cur.style.height = prevH;
+      const curStageH = parseFloat(stageEl.style.height) || 0;
+      if (realH > curStageH) {
+        stageEl.style.height = realH + "px";
+      }
+    }
+
     function scheduleSyncStageHeight() {
       if (stageHeightTimer) clearTimeout(stageHeightTimer);
       stageHeightTimer = setTimeout(syncPreviewStageHeight, 80);
@@ -807,6 +821,7 @@
         if (cur) cur.classList.add("is-active");
         syncDots();
         preloadAdjacentSlides(currentSlide);
+        requestAnimationFrame(ensureCurrentSlideFits);
         return;
       }
 
@@ -833,7 +848,10 @@
         const cur = stageEl.querySelector(".slide-content");
         if (cur) {
           void cur.offsetWidth;
-          requestAnimationFrame(() => cur.classList.add("is-active"));
+          requestAnimationFrame(() => {
+            cur.classList.add("is-active");
+            ensureCurrentSlideFits();
+          });
         }
       }, old ? 220 : 0);
     }

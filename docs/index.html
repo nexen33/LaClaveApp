@@ -180,6 +180,8 @@
       scroll-behavior: smooth;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
     }
 
     body {
@@ -310,7 +312,9 @@
       line-height: 1;
       letter-spacing: 0.015em;
       white-space: nowrap;
-      padding: 0.08em 0.06em 0.12em 0.02em;
+      /* 预留 Pacifico 左右连笔溢出缓冲并负外边距抵消，杜绝 background-clip: text 切边 */
+      padding: 0.08em 0.24em 0.12em 0.20em;
+      margin: 0 -0.18em 0 -0.18em;
       background: var(--brand-ink);
       -webkit-background-clip: text;
       background-clip: text;
@@ -674,7 +678,8 @@
       font-size: clamp(44px, 5.2vw, 56px);
       line-height: 1;
       letter-spacing: 0.015em;
-      padding: 0.06em 0.08em 0.06em 0.02em;
+      padding: 0.08em 0.26em 0.10em 0.20em;
+      margin: 0 -0.18em 0 -0.18em;
       display: inline-flex;
       align-items: center;
       background: var(--brand-ink);
@@ -1311,6 +1316,8 @@
       display: block;
       width: 100%;
       height: auto;
+      aspect-ratio: 9 / 20;
+      object-fit: cover;
       border-radius: 23px;
       background: #ffffff;
     }
@@ -1608,7 +1615,8 @@
       font-size: 20px;
       line-height: 1;
       letter-spacing: 0.015em;
-      padding: 0.08em 0.06em 0.12em 0.02em;
+      padding: 0.08em 0.24em 0.12em 0.20em;
+      margin: 0 -0.18em 0 -0.18em;
       background: var(--brand-ink);
       -webkit-background-clip: text;
       background-clip: text;
@@ -1732,7 +1740,8 @@
         font-size: 38px;
         line-height: 1;
         height: 52px;
-        padding: 0 0.08em 0 0.02em;
+        padding: 0 0.24em 0 0.20em;
+        margin: 0 -0.16em 0 -0.16em;
         display: inline-flex;
         align-items: center;
         transform: translateY(-1px);
@@ -1851,10 +1860,10 @@
         width: 100%;
         justify-content: space-between;
         flex-wrap: nowrap;
-        gap: 6px;
+        gap: 4px;
       }
       .footer-links a {
-        font-size: clamp(11px, 3vw, 13px);
+        font-size: clamp(10.5px, 2.9vw, 13px);
         white-space: nowrap;
       }
     }
