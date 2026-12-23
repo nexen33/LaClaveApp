@@ -1305,10 +1305,11 @@
     .phone-btn-pwr { right: -2.5px; top: 24%; height: 9.5%; }
 
     .phone-screen-wrap {
+      --sp: 6px;
       position: relative;
       background: var(--phone-bezel);
       border-radius: 29px;
-      padding: 6px;
+      padding: var(--sp);
       overflow: hidden;
     }
 
@@ -1322,13 +1323,15 @@
       background: #ffffff;
     }
 
+    /* 通用比例打孔定位：随手机宽等比缩放，始终居中于截图顶部状态栏空白区，无断点跳变 */
     .phone-notch {
       position: absolute;
-      top: 13px;
+      top: calc(var(--sp) + 2.45%);
       left: 50%;
-      transform: translateX(-50%);
-      width: 9px;
-      height: 9px;
+      transform: translate(-50%, -50%);
+      width: 4.2%;
+      height: auto;
+      aspect-ratio: 1 / 1;
       border-radius: 50%;
       background: radial-gradient(circle at 38% 35%, #465868 0%, #14171c 62%);
       z-index: 3;
@@ -1847,14 +1850,19 @@
       }
       .phone-frame { border-radius: 24px; padding: 2.5px; width: 176px; }
       .dual-wrap .phone-frame { max-width: 158px; }
-      .phone-screen-wrap { border-radius: 21px; padding: 4.5px; }
+      .phone-screen-wrap { --sp: 4.5px; border-radius: 21px; padding: var(--sp); }
       .phone-screen-wrap img { border-radius: 17px; }
       .phone-glare { inset: 4.5px; border-radius: 17px; }
-      .phone-notch { top: 8px; width: 6px; height: 6px; }
       .phone-float-cap { font-size: 10px; padding: 0 8px; height: 22px; }
       .cap-top { top: -28px; }
       .cap-bottom { bottom: -28px; }
       .btn-primary, .btn-secondary { width: 100%; }
+      /* 窄屏更新日志微收字号至 12.5px，确保中文 12 条均稳停单行（英德允许自然折行） */
+      .cl-item {
+        font-size: 12.5px;
+        gap: 10px;
+        padding: 11px 12px;
+      }
       .site-footer { margin-top: 28px; padding: 28px 0 36px; }
       /* 窄屏页尾四链接左右贴边等距 */
       .footer-links {
@@ -1940,11 +1948,6 @@
       }
       .phone-frame {
         width: 164px;
-      }
-      .phone-notch {
-        top: 7px;
-        width: 5.5px;
-        height: 5.5px;
       }
       /* 360px–400px：仅字号微收至 13.5px；中文严格保留原有分行，仅英/德合并为语义自然流（<= 3 行且不删改原文） */
       .slide-desc {
