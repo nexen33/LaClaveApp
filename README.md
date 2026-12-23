@@ -15,7 +15,7 @@
 > *"Salted. Hashed. Locked."*
 
 <p align="center">
-  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.3.0/La.Clave_v1.3.0_release.apk"><img src="https://img.shields.io/badge/点击下载-La_Clave_最新安装包-69969C?style=for-the-badge&logo=android&logoColor=white" height="26" alt="下载安装包" /></a>
+  <a href="https://nexen33.github.io/LaClaveApp/"><img src="https://img.shields.io/badge/点击进入-项目主页-365A60?style=for-the-badge&logo=googlechrome&logoColor=white" height="26" alt="项目主页" /></a>&nbsp;&nbsp;<a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.3.0/La.Clave_v1.3.0_release.apk"><img src="https://img.shields.io/badge/点击下载-La_Clave_最新安装包-69969C?style=for-the-badge&logo=android&logoColor=white" height="26" alt="下载安装包" /></a>
 </p>
 
 <p align="center">
