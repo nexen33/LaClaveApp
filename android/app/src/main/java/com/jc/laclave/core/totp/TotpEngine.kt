@@ -36,14 +36,17 @@ data class TotpConfig(
     val algorithm: TotpAlgorithm = TotpAlgorithm.SHA1,
     val digits: Int = 6,
     val period: Int = 30,
-    val isSteam: Boolean = false
+    val isSteam: Boolean = false,
+    val isHotp: Boolean = false,
+    val counter: Long = 0L
 )
 
 data class TotpCodeSnapshot(
     val code: String,
     val remainingSeconds: Int,
     val totalPeriodSeconds: Int,
-    val progress: Float
+    val progress: Float,
+    val isHotp: Boolean = false
 )
 
 data class ImportedTotpDto(
@@ -134,6 +137,7 @@ object TotpGenerator {
         config: TotpConfig,
         nowMs: Long = System.currentTimeMillis()
     ): TotpCodeSnapshot? {
+        if (config.isHotp) return generateHotpSnapshot(config)
         val validDigits = if (config.isSteam) config.digits == STEAM_DIGITS else config.digits in SUPPORTED_DIGITS
         if (!validDigits || config.period <= 0) return null
         val secretBytes = Base32Codec.decode(config.secret) ?: return null
@@ -145,43 +149,85 @@ object TotpGenerator {
             val remainingMs = periodMs - elapsedMsInPeriod
             val remainingSeconds = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, config.period)
             val progress = (remainingMs.toFloat() / periodMs.toFloat()).coerceIn(0f, 1f)
-
-            val counterBytes = ByteBuffer.allocate(8).putLong(counter).array()
-            val jcaAlgo = if (config.isSteam) TotpAlgorithm.SHA1.jcaName else config.algorithm.jcaName
-            val mac = Mac.getInstance(jcaAlgo)
-            mac.init(SecretKeySpec(secretBytes, jcaAlgo))
-            val hash = mac.doFinal(counterBytes)
-            val offset = hash[hash.lastIndex].toInt() and 0x0F
-            if (offset + 3 >= hash.size) return null
-
-            val binary = ((hash[offset].toInt() and 0x7F) shl 24) or
-                ((hash[offset + 1].toInt() and 0xFF) shl 16) or
-                ((hash[offset + 2].toInt() and 0xFF) shl 8) or
-                (hash[offset + 3].toInt() and 0xFF)
-
-            val code = if (config.isSteam) {
-                var remaining = binary
-                val chars = CharArray(STEAM_DIGITS)
-                for (i in 0 until STEAM_DIGITS) {
-                    chars[i] = STEAM_ALPHABET[remaining % STEAM_ALPHABET.length]
-                    remaining /= STEAM_ALPHABET.length
-                }
-                String(chars)
-            } else {
-                val modulus = 10.0.pow(config.digits.toDouble()).toInt()
-                val otpInt = binary % modulus
-                otpInt.toString().padStart(config.digits, '0')
-            }
+            val code = computeHmacOtp(
+                secretBytes = secretBytes,
+                counter = counter,
+                algorithm = config.algorithm,
+                digits = config.digits,
+                isSteam = config.isSteam
+            ) ?: return null
             TotpCodeSnapshot(
                 code = code,
                 remainingSeconds = remainingSeconds,
                 totalPeriodSeconds = config.period,
-                progress = progress
+                progress = progress,
+                isHotp = false
             )
         } catch (_: Exception) {
             null
         } finally {
             AesGcmCipher.wipe(secretBytes)
+        }
+    }
+
+    fun generateHotpSnapshot(config: TotpConfig): TotpCodeSnapshot? {
+        if (!config.isHotp || config.isSteam) return null
+        if (config.digits !in SUPPORTED_DIGITS || config.counter < 0L) return null
+        val secretBytes = Base32Codec.decode(config.secret) ?: return null
+        return try {
+            val code = computeHmacOtp(
+                secretBytes = secretBytes,
+                counter = config.counter,
+                algorithm = config.algorithm,
+                digits = config.digits,
+                isSteam = false
+            ) ?: return null
+            TotpCodeSnapshot(
+                code = code,
+                remainingSeconds = 0,
+                totalPeriodSeconds = 0,
+                progress = 0f,
+                isHotp = true
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            AesGcmCipher.wipe(secretBytes)
+        }
+    }
+
+    private fun computeHmacOtp(
+        secretBytes: ByteArray,
+        counter: Long,
+        algorithm: TotpAlgorithm,
+        digits: Int,
+        isSteam: Boolean
+    ): String? {
+        val counterBytes = ByteBuffer.allocate(8).putLong(counter).array()
+        val jcaAlgo = if (isSteam) TotpAlgorithm.SHA1.jcaName else algorithm.jcaName
+        val mac = Mac.getInstance(jcaAlgo)
+        mac.init(SecretKeySpec(secretBytes, jcaAlgo))
+        val hash = mac.doFinal(counterBytes)
+        val offset = hash[hash.lastIndex].toInt() and 0x0F
+        if (offset + 3 >= hash.size) return null
+
+        val binary = ((hash[offset].toInt() and 0x7F) shl 24) or
+            ((hash[offset + 1].toInt() and 0xFF) shl 16) or
+            ((hash[offset + 2].toInt() and 0xFF) shl 8) or
+            (hash[offset + 3].toInt() and 0xFF)
+
+        return if (isSteam) {
+            var remaining = binary
+            val chars = CharArray(STEAM_DIGITS)
+            for (i in 0 until STEAM_DIGITS) {
+                chars[i] = STEAM_ALPHABET[remaining % STEAM_ALPHABET.length]
+                remaining /= STEAM_ALPHABET.length
+            }
+            String(chars)
+        } else {
+            val modulus = 10.0.pow(digits.toDouble()).toInt()
+            val otpInt = binary % modulus
+            otpInt.toString().padStart(digits, '0')
         }
     }
 

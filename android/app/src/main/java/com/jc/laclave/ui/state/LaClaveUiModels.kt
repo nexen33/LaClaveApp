@@ -1,6 +1,7 @@
 package com.jc.laclave.ui.state
 
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.passkey.PasskeyCredentialDto
 import com.jc.laclave.core.totp.ImportedTotpDto
 import com.jc.laclave.core.totp.TotpImportSource
 import com.jc.laclave.data.prefs.AppSettings
@@ -113,6 +114,7 @@ data class LaClaveUiState(
     val activeTab: MainTab = MainTab.HOME,
     val notes: List<PassNoteDto> = emptyList(),
     val importedTotps: List<ImportedTotpDto> = emptyList(),
+    val passkeys: List<PasskeyCredentialDto> = emptyList(),
     val searchQuery: String = "",
     val debouncedQuery: String = "",
     val expandedHomeCardId: Long? = null,
@@ -135,6 +137,9 @@ data class LaClaveUiState(
     val totpConfigDraftPoolId: Long? = null,
     val showPasswordGenDrawer: Boolean = false,
     val passwordGenAccentHex: String? = null,
+    val showPasskeyDetailDrawer: Boolean = false,
+    val passkeyDetailAccentHex: String? = null,
+    val generatedPasswordNonce: Long = 0L,
     val deleteConfirmNoteId: Long? = null,
     val quickMoveNoteId: Long? = null,
     val editingCategoryName: String? = null,
@@ -147,6 +152,7 @@ data class LaClaveUiState(
     val showAboutDialog: Boolean = false,
     val showAutofillGuideDialog: Boolean = false,
     val showTotpManagementDialog: Boolean = false,
+    val showPasskeyManagementDialog: Boolean = false,
     val showColorReassignConfirm: Boolean = false,
     val showBioDisableConfirm: Boolean = false,
     val isLockedOut: Boolean = false,

@@ -3,14 +3,20 @@ package com.jc.laclave.data.db
 import com.jc.laclave.core.crypto.AesGcmCipher
 import com.jc.laclave.core.crypto.CryptoJson
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.passkey.PasskeyCredentialDto
+import com.jc.laclave.core.passkey.PasskeyCryptoEngine
+import com.jc.laclave.core.passkey.WebAuthnCodec
 import com.jc.laclave.core.totp.ImportedTotpDto
 import com.jc.laclave.core.totp.OtpAuthParser
 import com.jc.laclave.data.db.entities.CategoryEntity
 import com.jc.laclave.data.db.entities.ImportedTotpEntity
+import com.jc.laclave.data.db.entities.PasskeyCredentialEntity
 import com.jc.laclave.data.db.entities.VaultEntryEntity
 import com.jc.laclave.data.db.entities.VaultEntryUriEntity
 import com.jc.laclave.data.vault.VibrantColors
 import kotlinx.serialization.encodeToString
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * Room 实体与 PassNoteDto 之间的字段级 AES-256-GCM 加解密映射器
@@ -29,6 +35,19 @@ object VaultCryptoMapper {
         val iv = packed.substring(0, sep)
         val ciphertext = packed.substring(sep + 1)
         return AesGcmCipher.decrypt(dekBytes, ciphertext, iv)
+    }
+
+    private fun encryptBytesField(dekBytes: ByteArray, plaintextBytes: ByteArray): String {
+        val payload = AesGcmCipher.encryptBytes(dekBytes, plaintextBytes)
+        return "${payload.iv}:${payload.ciphertext}"
+    }
+
+    private fun decryptBytesField(dekBytes: ByteArray, packed: String): ByteArray {
+        val sep = packed.indexOf(':')
+        require(sep > 0 && sep < packed.lastIndex) { "密文字段格式损坏" }
+        val iv = packed.substring(0, sep)
+        val ciphertext = packed.substring(sep + 1)
+        return AesGcmCipher.decryptToBytes(dekBytes, ciphertext, iv)
     }
 
     fun toEntity(
@@ -135,6 +154,100 @@ object VaultCryptoMapper {
 
     fun decryptUriValue(entity: VaultEntryUriEntity, dekBytes: ByteArray): String =
         decryptField(dekBytes, entity.uriValue)
+
+    /**
+     * 派生 Passkey RP ID 盲索引专用 HMAC 密钥并计算加盐哈希（规范化小写去尾点后再索引）
+     */
+    fun computePasskeyRpIdHash(dekBytes: ByteArray, rpId: String): String {
+        val normalized = PasskeyCryptoEngine.normalizeRpId(rpId)
+        val indexKey = AesGcmCipher.deriveHkdfSha256(
+            ikm = dekBytes,
+            info = AesGcmCipher.PASSKEY_RPID_INDEX_HKDF_INFO.toByteArray(Charsets.UTF_8)
+        )
+        return try {
+            AesGcmCipher.computeHmacSha256Hex(indexKey, normalized)
+        } finally {
+            AesGcmCipher.wipe(indexKey)
+        }
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    fun toPasskeyEntity(
+        credentialIdBase64Url: String,
+        entryId: Long?,
+        rpId: String,
+        rpName: String,
+        userHandleBase64Url: String,
+        userName: String,
+        userDisplayName: String,
+        privateKeyPkcs8: ByteArray,
+        origin: String?,
+        dekBytes: ByteArray,
+        algorithm: Int = PasskeyCryptoEngine.COSE_ALG_ES256,
+        signCount: Long = 0L,
+        createdAt: Long = System.currentTimeMillis(),
+        lastUsedAt: Long = 0L
+    ): PasskeyCredentialEntity {
+        val normalizedRpId = PasskeyCryptoEngine.normalizeRpId(rpId)
+        val normalizedCredId = WebAuthnCodec.normalizeBase64UrlNoPad(credentialIdBase64Url)
+        val normalizedUserHandle = WebAuthnCodec.normalizeBase64UrlNoPad(userHandleBase64Url)
+        val pkcs8Base64Bytes = Base64.encodeToByteArray(privateKeyPkcs8)
+        val privateKeyEnc = try {
+            encryptBytesField(dekBytes, pkcs8Base64Bytes)
+        } finally {
+            AesGcmCipher.wipe(pkcs8Base64Bytes)
+        }
+        return PasskeyCredentialEntity(
+            credentialId = normalizedCredId,
+            entryId = entryId,
+            rpId = encryptField(dekBytes, normalizedRpId),
+            rpName = encryptField(dekBytes, rpName.ifBlank { normalizedRpId }),
+            userHandle = encryptField(dekBytes, normalizedUserHandle),
+            userName = encryptField(dekBytes, userName),
+            userDisplayName = encryptField(dekBytes, userDisplayName.ifBlank { userName }),
+            privateKeyEnc = privateKeyEnc,
+            signCount = signCount.coerceAtLeast(0L),
+            createdAt = createdAt,
+            rpIdHash = computePasskeyRpIdHash(dekBytes, normalizedRpId),
+            originEnc = origin?.trim()?.takeIf { it.isNotEmpty() }?.let { encryptField(dekBytes, it) },
+            lastUsedAt = lastUsedAt.coerceAtLeast(0L),
+            algorithm = algorithm
+        )
+    }
+
+    fun toPasskeyDto(entity: PasskeyCredentialEntity, dekBytes: ByteArray): PasskeyCredentialDto? {
+        return runCatching {
+            val rpId = PasskeyCryptoEngine.normalizeRpId(decryptField(dekBytes, entity.rpId))
+            PasskeyCredentialDto(
+                credentialId = entity.credentialId,
+                entryId = entity.entryId,
+                rpId = rpId,
+                rpName = decryptField(dekBytes, entity.rpName),
+                userHandle = WebAuthnCodec.normalizeBase64UrlNoPad(decryptField(dekBytes, entity.userHandle)),
+                userName = decryptField(dekBytes, entity.userName),
+                userDisplayName = decryptField(dekBytes, entity.userDisplayName),
+                origin = entity.originEnc?.let { decryptField(dekBytes, it) },
+                algorithm = entity.algorithm,
+                signCount = entity.signCount,
+                createdAt = entity.createdAt,
+                lastUsedAt = entity.lastUsedAt
+            )
+        }.getOrNull()
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    fun decryptPasskeyPrivateKeyPkcs8(entity: PasskeyCredentialEntity, dekBytes: ByteArray): ByteArray {
+        val plainBytes = decryptBytesField(dekBytes, entity.privateKeyEnc)
+        return try {
+            var start = 0
+            var end = plainBytes.size
+            while (start < end && plainBytes[start].toInt() in 0..32) start++
+            while (end > start && plainBytes[end - 1].toInt() in 0..32) end--
+            Base64.decode(plainBytes, startIndex = start, endIndex = end)
+        } finally {
+            AesGcmCipher.wipe(plainBytes)
+        }
+    }
 
     fun computeCanonicalNotesSha256(notes: List<PassNoteDto>): String {
         val sorted = notes

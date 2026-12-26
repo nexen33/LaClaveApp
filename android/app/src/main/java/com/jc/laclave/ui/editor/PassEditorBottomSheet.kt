@@ -1,6 +1,8 @@
 package com.jc.laclave.ui.editor
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -11,9 +13,11 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -28,6 +32,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -51,11 +56,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
@@ -69,17 +76,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -93,22 +103,32 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.passkey.PasskeyCredentialDto
+import com.jc.laclave.core.totp.OtpAuthParser
+import com.jc.laclave.core.totp.TotpExchangeService
 import com.jc.laclave.core.totp.TotpGenerator
 import com.jc.laclave.data.vault.VibrantColors
 import com.jc.laclave.ui.components.ColorPaletteGrid
 import com.jc.laclave.ui.components.DrawerBottomActionBar
+import com.jc.laclave.ui.components.HotpBadgeIcon
 import com.jc.laclave.ui.components.LaClaveHaptics
 import com.jc.laclave.ui.components.LaClaveInputBox
+import com.jc.laclave.ui.components.PasskeyBadgeIcon
+import com.jc.laclave.ui.components.PasskeyOffBadgeIcon
 import com.jc.laclave.ui.components.RandomBadgeIcon
 import com.jc.laclave.ui.components.TotpBadgeIcon
 import com.jc.laclave.ui.components.TotpOffBadgeIcon
@@ -135,7 +155,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.roundToInt
 
-enum class ActiveTopConfigDrawer { NONE, AUTOFILL, TOTP, PASSWORD_GEN }
+enum class ActiveTopConfigDrawer { NONE, AUTOFILL, TOTP, PASSWORD_GEN, PASSKEY_DETAIL }
 
 /**
  * 1:1 复刻原版 PassDrawer.tsx 贴底双横线物理拉出抽屉：
@@ -152,14 +172,19 @@ fun PassEditorDrawer(
     editingNote: PassNoteDto?,
     editorUris: List<String>,
     editorTotpUri: String?,
+    boundPasskeys: List<PasskeyCredentialDto> = emptyList(),
+    hasRetainedUnlinkedPasskey: Boolean = false,
     editorDraft: EditorDraft?,
     isAutofillConfigOpen: Boolean,
     isTotpConfigOpen: Boolean = false,
     isPasswordGenOpen: Boolean = false,
+    isPasskeyDetailOpen: Boolean = false,
     magneticTopDrawerBottomPx: Float?,
     magneticTotpTopDrawerBottomPx: Float? = null,
     magneticPasswordGenTopDrawerBottomPx: Float? = null,
+    magneticPasskeyTopDrawerBottomPx: Float? = null,
     passwordGenConfig: PasswordGenConfig = PasswordGenConfig(),
+    generatedPasswordNonce: Long = 0L,
     allNotes: List<PassNoteDto>,
     onOpenNew: () -> Unit,
     onDismiss: () -> Unit,
@@ -167,7 +192,10 @@ fun PassEditorDrawer(
     onRequestDelete: (Long) -> Unit,
     onOpenAutofillBinding: (accentHex: String) -> Unit,
     onOpenTotpConfig: (accentHex: String) -> Unit = {},
+    onOpenPasskeyDetail: (accentHex: String) -> Unit = {},
+    onIncrementHotp: (fingerprint: String) -> Unit = {},
     onOpenPasswordGenerator: (accentHex: String) -> Unit = {},
+    onCopyGeneratedPassword: (String) -> Unit = {},
     onDraftChange: (EditorDraft) -> Unit,
     initialTitleRowBottomInDrawerPx: Float = 0f,
     initialPasswordRowBottomInDrawerPx: Float = 0f,
@@ -214,7 +242,12 @@ fun PassEditorDrawer(
     var cachedTotpUri by remember { mutableStateOf<String?>(null) }
     var displayedTotpUri by remember { mutableStateOf<String?>(null) }
     var wasTotpConfigOpen by remember { mutableStateOf(false) }
-    val isAnyConfigOpen = isAutofillConfigOpen || isTotpConfigOpen || isPasswordGenOpen
+    var cachedPasskeyCount by remember { mutableIntStateOf(0) }
+    var displayedPasskeyCount by remember { mutableIntStateOf(0) }
+    var cachedHasRetainedPasskey by remember { mutableStateOf(false) }
+    var displayedHasRetainedPasskey by remember { mutableStateOf(false) }
+    var wasPasskeyDetailOpen by remember { mutableStateOf(false) }
+    val isAnyConfigOpen = isAutofillConfigOpen || isTotpConfigOpen || isPasswordGenOpen || isPasskeyDetailOpen
     var title by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(defaultPrimaryCat) }
     var isCustomCategory by remember { mutableStateOf(false) }
@@ -223,6 +256,10 @@ fun PassEditorDrawer(
     var account by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var extra by remember { mutableStateOf("") }
+    // 随机生成后的精确快照锁：仅当当前密码与最近一次生成值严格相等时允许临时复制，杜绝手改/撤销绕过禁复制策略
+    var lastGeneratedPassword by remember(isOpen, editingNote?.id) { mutableStateOf<String?>(null) }
+    var consumedGenNonce by remember(isOpen, editingNote?.id) { mutableLongStateOf(generatedPasswordNonce) }
+    var lastTempCopyElapsedMs by remember { mutableLongStateOf(0L) }
     var catMenuExpanded by remember { mutableStateOf(false) }
     var renderCatMenu by remember { mutableStateOf(false) }
     LaunchedEffect(catMenuExpanded) {
@@ -308,6 +345,16 @@ fun PassEditorDrawer(
             }
         }
     }
+    LaunchedEffect(isOpen, generatedPasswordNonce, editorDraft?.password) {
+        if (isOpen && generatedPasswordNonce > 0L && generatedPasswordNonce != consumedGenNonce) {
+            consumedGenNonce = generatedPasswordNonce
+            val draftPwd = editorDraft?.password
+            if (!draftPwd.isNullOrEmpty()) {
+                password = draftPwd
+                lastGeneratedPassword = draftPwd
+            }
+        }
+    }
     LaunchedEffect(isPasswordGenOpen) {
         if (isPasswordGenOpen) {
             focusManager.clearFocus(force = true)
@@ -353,6 +400,29 @@ fun PassEditorDrawer(
             displayedTotpUri = cachedTotpUri
         }
     }
+    LaunchedEffect(isOpen, editingNote?.id, boundPasskeys.size, hasRetainedUnlinkedPasskey) {
+        if (isOpen) {
+            cachedPasskeyCount = boundPasskeys.size
+            cachedHasRetainedPasskey = hasRetainedUnlinkedPasskey
+            if (!isPasskeyDetailOpen && !wasPasskeyDetailOpen) {
+                displayedPasskeyCount = boundPasskeys.size
+                displayedHasRetainedPasskey = hasRetainedUnlinkedPasskey
+            }
+        }
+    }
+    LaunchedEffect(isPasskeyDetailOpen) {
+        if (isPasskeyDetailOpen) {
+            wasPasskeyDetailOpen = true
+            focusManager.clearFocus(force = true)
+            catMenuExpanded = false
+        } else if (wasPasskeyDetailOpen) {
+            // 详情顶抽屉收回并让编辑器回位可见后再同步右栏状态或触发 TOTP 向右延展复位
+            delay(170L)
+            wasPasskeyDetailOpen = false
+            displayedPasskeyCount = cachedPasskeyCount
+            displayedHasRetainedPasskey = cachedHasRetainedPasskey
+        }
+    }
 
     val activeCatName = if (isCustomCategory) customCategoryName.trim() else selectedCategory
     val boundColorHex = categoryColorMap[activeCatName]
@@ -396,15 +466,19 @@ fun PassEditorDrawer(
         isAutofillConfigOpen,
         isTotpConfigOpen,
         isPasswordGenOpen,
+        isPasskeyDetailOpen,
         magneticTopDrawerBottomPx,
         magneticTotpTopDrawerBottomPx,
-        magneticPasswordGenTopDrawerBottomPx
+        magneticPasswordGenTopDrawerBottomPx,
+        magneticPasskeyTopDrawerBottomPx
     ) {
         when {
+            isPasskeyDetailOpen -> latchedTopDrawer = ActiveTopConfigDrawer.PASSKEY_DETAIL
             isPasswordGenOpen -> latchedTopDrawer = ActiveTopConfigDrawer.PASSWORD_GEN
             isTotpConfigOpen -> latchedTopDrawer = ActiveTopConfigDrawer.TOTP
             isAutofillConfigOpen -> latchedTopDrawer = ActiveTopConfigDrawer.AUTOFILL
-            magneticPasswordGenTopDrawerBottomPx == null &&
+            magneticPasskeyTopDrawerBottomPx == null &&
+                magneticPasswordGenTopDrawerBottomPx == null &&
                 magneticTotpTopDrawerBottomPx == null &&
                 magneticTopDrawerBottomPx == null ->
                 latchedTopDrawer = ActiveTopConfigDrawer.NONE
@@ -446,15 +520,20 @@ fun PassEditorDrawer(
             fullHeightPx * 0.36f
         }
         val activeMagneticBottomPx = when (latchedTopDrawer) {
+            ActiveTopConfigDrawer.PASSKEY_DETAIL -> magneticPasskeyTopDrawerBottomPx
             ActiveTopConfigDrawer.PASSWORD_GEN -> magneticPasswordGenTopDrawerBottomPx
             ActiveTopConfigDrawer.TOTP -> magneticTotpTopDrawerBottomPx
             ActiveTopConfigDrawer.AUTOFILL -> magneticTopDrawerBottomPx
             ActiveTopConfigDrawer.NONE ->
-                magneticPasswordGenTopDrawerBottomPx ?: magneticTotpTopDrawerBottomPx ?: magneticTopDrawerBottomPx
+                magneticPasskeyTopDrawerBottomPx
+                    ?: magneticPasswordGenTopDrawerBottomPx
+                    ?: magneticTotpTopDrawerBottomPx
+                    ?: magneticTopDrawerBottomPx
         }
         val activeMaxSunkOffsetPx = if (
             latchedTopDrawer == ActiveTopConfigDrawer.TOTP ||
-            latchedTopDrawer == ActiveTopConfigDrawer.PASSWORD_GEN
+            latchedTopDrawer == ActiveTopConfigDrawer.PASSWORD_GEN ||
+            latchedTopDrawer == ActiveTopConfigDrawer.PASSKEY_DETAIL
         ) {
             // 常规长屏下 activeMagneticBottomPx 严格贴合 measuredTotpSunkOffsetPx；短屏触发最小高度兜底时允许继续跟手磁吸下压
             maxOf(measuredTotpSunkOffsetPx, fullHeightPx * 0.85f)
@@ -1211,6 +1290,19 @@ fun PassEditorDrawer(
                             animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
                             label = "pwd_tune_alpha"
                         )
+                        val showTempCopyButton = password.isNotEmpty() && password == lastGeneratedPassword
+                        val tempCopyInteraction = remember { MutableInteractionSource() }
+                        val tempCopyPressed by tempCopyInteraction.collectIsPressedAsState()
+                        val tempCopyScale by animateFloatAsState(
+                            targetValue = if (tempCopyPressed) 0.90f else 1f,
+                            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+                            label = "pwd_temp_copy_scale"
+                        )
+                        val tempCopyAlpha by animateFloatAsState(
+                            targetValue = if (tempCopyPressed) 0.65f else 1f,
+                            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+                            label = "pwd_temp_copy_alpha"
+                        )
                         Column(
                             modifier = Modifier
                                 .bringIntoViewRequester(passwordBringer)
@@ -1235,7 +1327,7 @@ fun PassEditorDrawer(
                                 Row(
                                     modifier = Modifier
                                         .weight(1f, fill = false)
-                                        .padding(bottom = 5.dp),
+                                        .padding(end = 6.dp, bottom = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -1243,7 +1335,8 @@ fun PassEditorDrawer(
                                         fontSize = dimens.textSm,
                                         fontWeight = LaClaveBoldWeight,
                                         color = mutedColor,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     if (lowSecurityAlpha > 0.01f) {
                                         Spacer(Modifier.width(8.dp))
@@ -1252,55 +1345,123 @@ fun PassEditorDrawer(
                                             fontSize = dimens.textXs,
                                             fontWeight = LaClaveBoldWeight,
                                             color = lowSecurityRed.copy(alpha = lowSecurityAlpha),
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                                // 与下方「随机」按钮等宽居中对齐的自定义随机密码入口（无边框圆角矩形 + 撑满安全垂直热区）
+                                // 右侧工具组：左为生成后临时复制按钮，右为自定义生成入口，两按钮外框严格 1:1 等宽等高且内部图标视觉等高居中
                                 val tunePillBg = if (isDark) {
                                     MaterialTheme.colorScheme.surfaceContainerHigh
                                 } else {
                                     Color(0xFFF5F5F7)
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .padding(end = 4.dp)
-                                        .width(syncedRandomWidthDp)
-                                        .clickable(
-                                            interactionSource = tuneInteraction,
-                                            indication = null,
-                                            enabled = isOpen && !isAnyConfigOpen
-                                        ) {
-                                            onOpenPasswordGenerator(selectedColorHex)
-                                        }
-                                        .padding(bottom = 5.dp),
-                                    contentAlignment = Alignment.Center
+                                val toolPillHeightDp = dimens.iconSm + 4.dp
+                                Row(
+                                    modifier = Modifier.padding(end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    AnimatedVisibility(
+                                        visible = showTempCopyButton,
+                                        enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                            expandHorizontally(
+                                                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                                expandFrom = Alignment.End
+                                            ),
+                                        exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                                            shrinkHorizontally(
+                                                animationSpec = tween(160, easing = FastOutSlowInEasing),
+                                                shrinkTowards = Alignment.End
+                                            )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(end = 6.dp)
+                                                .width(syncedRandomWidthDp)
+                                                .clickable(
+                                                    interactionSource = tempCopyInteraction,
+                                                    indication = null,
+                                                    enabled = isOpen && !isAnyConfigOpen && showTempCopyButton
+                                                ) {
+                                                    val nowMs = SystemClock.elapsedRealtime()
+                                                    if (nowMs - lastTempCopyElapsedMs < 300L) return@clickable
+                                                    val snap = lastGeneratedPassword
+                                                    if (!snap.isNullOrEmpty() && snap == password) {
+                                                        lastTempCopyElapsedMs = nowMs
+                                                        onCopyGeneratedPassword(snap)
+                                                    }
+                                                }
+                                                .padding(bottom = 5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(toolPillHeightDp)
+                                                    .graphicsLayer {
+                                                        scaleX = tempCopyScale
+                                                        scaleY = tempCopyScale
+                                                        alpha = tempCopyAlpha
+                                                    }
+                                                    .clip(RoundedCornerShape(7.dp))
+                                                    .background(tunePillBg),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                // ContentCopy 矢量墨水占高 91.7%（Tune 为 75%），按 0.82 比例精确对齐视觉高度并垂直居中
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    contentDescription = s.cdCopyGeneratedPassword,
+                                                    tint = activeAccent,
+                                                    modifier = Modifier.size(dimens.iconSm * 0.82f)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .graphicsLayer {
-                                                scaleX = tuneScale
-                                                scaleY = tuneScale
-                                                alpha = tuneAlpha
+                                            .width(syncedRandomWidthDp)
+                                            .clickable(
+                                                interactionSource = tuneInteraction,
+                                                indication = null,
+                                                enabled = isOpen && !isAnyConfigOpen
+                                            ) {
+                                                onOpenPasswordGenerator(selectedColorHex)
                                             }
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(tunePillBg)
-                                            .padding(vertical = 2.dp),
+                                            .padding(bottom = 5.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Tune,
-                                            contentDescription = s.cdCustomPasswordGen,
-                                            tint = mutedColor,
-                                            modifier = Modifier.size(dimens.iconSm)
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(toolPillHeightDp)
+                                                .graphicsLayer {
+                                                    scaleX = tuneScale
+                                                    scaleY = tuneScale
+                                                    alpha = tuneAlpha
+                                                }
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(tunePillBg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tune,
+                                                contentDescription = s.cdCustomPasswordGen,
+                                                tint = mutedColor,
+                                                modifier = Modifier.size(dimens.iconSm)
+                                            )
+                                        }
                                     }
                                 }
                             }
                             LaClaveInputBox(
                                 value = password,
-                                onValueChange = { password = it; syncDraft(nextPassword = it) },
+                                onValueChange = {
+                                    if (it != lastGeneratedPassword) {
+                                        lastGeneratedPassword = null
+                                    }
+                                    password = it
+                                    syncDraft(nextPassword = it)
+                                },
                                 placeholder = s.editorFieldPasswordPlaceholder,
                                 isDark = isDark,
                                 minHeight = 44.dp,
@@ -1327,6 +1488,7 @@ fun PassEditorDrawer(
                                             .jellyClickable {
                                                 val generated = PasswordGenerator.generate(passwordGenConfig)
                                                 password = generated
+                                                lastGeneratedPassword = generated
                                                 syncDraft(nextPassword = generated)
                                             }
                                             .padding(horizontal = 16.dp),
@@ -1352,7 +1514,65 @@ fun PassEditorDrawer(
                             )
                         }
 
-                        // 无标题全宽 TOTP 入口条：等高对齐英文密码框；未配置三者等距；配置后先到位再按视觉心理学递减时延淡入对称实心主题槽
+                        // 无标题 TOTP / Passkey 原地切换行：无绑定且无未删解绑历史时 100% 全宽；有绑定或保留重绑槽时按 1.3:1 + 15dp 对齐上方「账号标题 + 分类框」；仅在彻底删除后淡出右栏并由 TOTP 向右延展复位
+                        val isDisplayedPasskeyBound = displayedPasskeyCount > 0
+                        val hasDisplayedPasskeySlot = isDisplayedPasskeyBound || displayedHasRetainedPasskey
+                        var latchedPasskeyCount by remember(cachedEditingId) {
+                            mutableIntStateOf(displayedPasskeyCount.coerceAtLeast(1))
+                        }
+                        if (displayedPasskeyCount > 0) {
+                            latchedPasskeyCount = displayedPasskeyCount
+                        }
+                        val splitProgressAnim = remember(cachedEditingId) {
+                            Animatable(if (hasDisplayedPasskeySlot) 1f else 0f)
+                        }
+                        val passkeyAlphaAnim = remember(cachedEditingId) {
+                            Animatable(if (hasDisplayedPasskeySlot) 1f else 0f)
+                        }
+                        LaunchedEffect(hasDisplayedPasskeySlot) {
+                            if (hasDisplayedPasskeySlot) {
+                                if (splitProgressAnim.value < 0.99f) {
+                                    splitProgressAnim.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(
+                                            durationMillis = 280,
+                                            easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                                        )
+                                    )
+                                }
+                                if (passkeyAlphaAnim.value < 0.99f) {
+                                    passkeyAlphaAnim.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                    )
+                                }
+                            } else {
+                                if (passkeyAlphaAnim.value > 0.01f || splitProgressAnim.value > 0.01f) {
+                                    coroutineScope {
+                                        launch {
+                                            passkeyAlphaAnim.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                                            )
+                                        }
+                                        launch {
+                                            delay(100L)
+                                            splitProgressAnim.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = tween(
+                                                    durationMillis = 320,
+                                                    easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val splitP = splitProgressAnim.value.coerceIn(0f, 1f)
+                        val pkAlpha = passkeyAlphaAnim.value.coerceIn(0f, 1f)
+
                         val isTotpConfigured = !displayedTotpUri.isNullOrBlank()
                         val totpSnapshot = rememberTotpSnapshot(displayedTotpUri)
                         val iconMoveAnim = remember { Animatable(if (isTotpConfigured) 1f else 0f) }
@@ -1445,17 +1665,17 @@ fun PassEditorDrawer(
                         )
 
                         var totpBarWidthPx by remember { mutableIntStateOf(0) }
-                        var totpBarLeftInRootPx by remember { mutableStateOf(-1f) }
-                        var idleIconLeftPx by remember { mutableStateOf(-1f) }
+                        var idleContentWidthPx by remember { mutableIntStateOf(0) }
 
                         val slotHeightDp = (editorSingleLineBoxHeightDp - 8.dp).coerceAtLeast(32.dp)
                         val idleIconSizeDp = 16.dp
                         val configuredIconSizeDp = (slotHeightDp * 0.62f).coerceIn(20.dp, 26.dp)
-                        // 对称扩宽左侧实心圆角矩形槽：左留白 10dp（外 4dp + 内 10dp = 14dp 对齐上方正文），右对称 10dp
-                        val slotWidthDp = configuredIconSizeDp + 20.dp
-                        val targetIconLeftPx = with(density) { 14.dp.toPx() }
-                        val idleCenterIconLeftPx = if (idleIconLeftPx >= 0f) {
-                            idleIconLeftPx
+                        // 全宽态与双栏紧凑态保持左侧图标与实心圆角框尺寸 100% 不变
+                        val slotHorizontalPadDp = 10.dp
+                        val slotWidthDp = configuredIconSizeDp + slotHorizontalPadDp * 2
+                        val targetIconLeftPx = with(density) { (4.dp + slotHorizontalPadDp).toPx() }
+                        val idleCenterIconLeftPx = if (totpBarWidthPx > 0 && idleContentWidthPx > 0) {
+                            ((totpBarWidthPx - idleContentWidthPx) / 2f).coerceAtLeast(targetIconLeftPx)
                         } else if (totpBarWidthPx > 0) {
                             ((totpBarWidthPx - with(density) { 102.dp.toPx() }) / 2f).coerceAtLeast(targetIconLeftPx)
                         } else {
@@ -1467,180 +1687,346 @@ fun PassEditorDrawer(
                         val resolvedOnAccent = onAccentColor(isDark)
                         val animatedIconTint = lerp(travelIconTint, resolvedOnAccent, slotAlpha)
 
-                        Box(
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(editorSingleLineBoxHeightDp)
-                                .onGloballyPositioned { coords ->
-                                    if (coords.size.width in 1..3000) {
-                                        totpBarWidthPx = coords.size.width
-                                    }
-                                    totpBarLeftInRootPx = coords.positionInRoot().x
-                                }
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(totpBg)
-                                .border(1.dp, totpBorder, RoundedCornerShape(14.dp))
-                                .jellyClickable(enabled = !isAnyConfigOpen) {
-                                    onOpenTotpConfig(selectedColorHex)
-                                },
-                            contentAlignment = Alignment.CenterStart
                         ) {
-                            val snap = totpSnapshot
-                            val isExpiring = snap != null && TotpGenerator.isExpiringSoon(snap.remainingSeconds)
-                            val warnColor = adaptAccentColor(Color(0xFFFF3B30), isDark)
-                            val codeColor by animateColorAsState(
-                                targetValue = if (isExpiring) warnColor else primaryText,
-                                animationSpec = tween(220),
-                                label = "editor_totp_code_color"
-                            )
-                            val timerColor by animateColorAsState(
-                                targetValue = if (isExpiring) warnColor else activeAccent,
-                                animationSpec = tween(220),
-                                label = "editor_totp_timer_color"
-                            )
-                            val steppedProgress = rememberSteppedTotpProgress(snap, displayedTotpUri)
-                            val timerFillColor = timerColor.copy(alpha = if (isDark) 0.28f else 0.20f)
+                            val splitGapDp = 15.dp
+                            val compactTotpWidthDp = ((maxWidth - splitGapDp) * (1.3f / 2.3f)).coerceAtLeast(120.dp)
+                            val passkeyWidthDp = (maxWidth - splitGapDp - compactTotpWidthDp).coerceAtLeast(88.dp)
+                            val currentTotpWidthDp = lerpDp(maxWidth, compactTotpWidthDp, splitP)
 
-                            // 已配置态三段式布局（图标到位后按递减视觉时延依次淡入）
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val slotSurfaceBg = if (isDark) {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                } else {
-                                    Color.White.copy(alpha = 0.88f)
-                                }
-                                // 对称实心主题色圆角矩形槽（与「随机」按钮同款实心配色，深色模式同步适配）
-                                Box(
-                                    modifier = Modifier
-                                        .width(slotWidthDp)
-                                        .height(slotHeightDp)
-                                        .graphicsLayer { alpha = slotAlpha }
-                                        .shadow(
-                                            elevation = 4.dp * slotAlpha,
-                                            shape = RoundedCornerShape(10.dp),
-                                            ambientColor = activeAccent,
-                                            spotColor = activeAccent
-                                        )
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(activeAccent)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(slotHeightDp)
-                                        .graphicsLayer { alpha = codeAlpha },
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    Text(
-                                        text = snap?.let { TotpGenerator.formatCode(it.code) } ?: "--- ---",
-                                        fontSize = dimens.textXl,
-                                        fontWeight = FontWeight.Black,
-                                        color = codeColor,
-                                        style = TextStyle(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .height(slotHeightDp)
-                                        .width(syncedRandomWidthDp)
-                                        .graphicsLayer { alpha = timerAlpha }
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(slotSurfaceBg)
-                                        .drawBehind {
-                                            val p = steppedProgress.value.coerceIn(0f, 1f)
-                                            if (p > 0f) {
-                                                drawRect(
-                                                    color = timerFillColor,
-                                                    size = Size(size.width * p, size.height)
-                                                )
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = snap?.let { "${it.remainingSeconds}s" } ?: "--",
-                                        fontSize = dimens.textSm,
-                                        fontWeight = LaClaveBoldWeight,
-                                        color = timerColor,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            // 未配置态居中三者严格等距（图标占位 <-> "添加" <-> "TOTP"），并精确采样图标起点
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .graphicsLayer { alpha = hintAlpha },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Spacer(
-                                    modifier = Modifier
-                                        .size(idleIconSizeDp)
-                                        .onGloballyPositioned { coords ->
-                                            if (totpBarLeftInRootPx >= 0f) {
-                                                idleIconLeftPx = coords.positionInRoot().x - totpBarLeftInRootPx
-                                            }
-                                        }
-                                )
-                                Text(
-                                    text = s.editorTotpAdd,
-                                    fontSize = dimens.textBase,
-                                    fontWeight = LaClaveBoldWeight,
-                                    color = mutedColor,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Text(
-                                    text = "TOTP",
-                                    fontSize = dimens.textBase,
-                                    fontWeight = LaClaveBoldWeight,
-                                    color = mutedColor,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-
-                            // 独立图标层：先慢后快左移到位并放大至目标尺寸，到位后随实心槽淡入变为白色/深色反色图标
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
-                                    .graphicsLayer { translationX = iconCurrentLeftPx }
-                                    .size(animatedIconSizeDp),
-                                contentAlignment = Alignment.Center
+                                    .width(currentTotpWidthDp)
+                                    .height(editorSingleLineBoxHeightDp)
+                                    .onSizeChanged { size ->
+                                        if (size.width in 1..3000) {
+                                            totpBarWidthPx = size.width
+                                        }
+                                    }
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(totpBg)
+                                    .border(1.dp, totpBorder, RoundedCornerShape(14.dp))
+                                    .jellyClickable(enabled = !isAnyConfigOpen) {
+                                        onOpenTotpConfig(selectedColorHex)
+                                    },
+                                contentAlignment = Alignment.CenterStart
                             ) {
-                                if (moveP < 0.99f) {
-                                    Icon(
-                                        imageVector = TotpOffBadgeIcon,
-                                        contentDescription = null,
-                                        tint = animatedIconTint,
+                                val snap = totpSnapshot
+                                val displayedTotpConfig = remember(displayedTotpUri) {
+                                    displayedTotpUri?.takeIf { it.isNotBlank() }?.let { OtpAuthParser.parseOtpAuthUri(it) }
+                                }
+                                val isHotpConfigured = displayedTotpConfig?.isHotp == true
+                                val isExpiring = !isHotpConfigured && snap != null && TotpGenerator.isExpiringSoon(snap.remainingSeconds)
+                                val warnColor = adaptAccentColor(Color(0xFFFF3B30), isDark)
+                                val codeColor by animateColorAsState(
+                                    targetValue = if (isExpiring) warnColor else primaryText,
+                                    animationSpec = tween(220),
+                                    label = "editor_totp_code_color"
+                                )
+                                val timerColor by animateColorAsState(
+                                    targetValue = if (isExpiring) warnColor else activeAccent,
+                                    animationSpec = tween(220),
+                                    label = "editor_totp_timer_color"
+                                )
+                                val steppedProgress = rememberSteppedTotpProgress(snap, displayedTotpUri)
+                                val timerFillColor = timerColor.copy(alpha = if (isDark) 0.28f else 0.20f)
+                                val compactTrackColor = if (isDark) {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                } else {
+                                    Color(0xFFE5E5EA)
+                                }
+
+                                // 已配置态三段式布局（图标到位后按递减视觉时延依次淡入；双栏紧凑态切为等宽码+下方圆角细进度条）
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val slotSurfaceBg = if (isDark) {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    } else {
+                                        Color.White.copy(alpha = 0.88f)
+                                    }
+                                    // 对称实心主题色圆角矩形槽（与「随机」按钮同款实心配色，深色模式同步适配）
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .alpha(1f - moveP)
+                                            .width(slotWidthDp)
+                                            .height(slotHeightDp)
+                                            .graphicsLayer { alpha = slotAlpha }
+                                            .shadow(
+                                                elevation = 4.dp * slotAlpha,
+                                                shape = RoundedCornerShape(10.dp),
+                                                ambientColor = activeAccent,
+                                                spotColor = activeAccent
+                                            )
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(activeAccent)
+                                    )
+                                    Spacer(Modifier.width(lerpDp(12.dp, 0.dp, splitP)))
+                                    val useCompactLongHotpFont = isHotpConfigured && splitP > 0.5f && (snap?.code?.length ?: 0) >= 8
+                                    val displayCodeFontSize = if (useCompactLongHotpFont) dimens.textLg else dimens.textXl
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(slotHeightDp)
+                                            .padding(horizontal = if (isHotpConfigured) lerpDp(0.dp, 2.dp, splitP) else 0.dp)
+                                            .graphicsLayer { alpha = codeAlpha },
+                                        contentAlignment = BiasAlignment(
+                                            horizontalBias = -1f + splitP,
+                                            verticalBias = 0f
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.width(IntrinsicSize.Max),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = snap?.let { TotpGenerator.formatCode(it.code) } ?: "--- ---",
+                                                fontSize = displayCodeFontSize,
+                                                fontWeight = FontWeight.Black,
+                                                color = codeColor,
+                                                style = TextStyle(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontFeatureSettings = "tnum",
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                                ),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (!isHotpConfigured && splitP > 0.02f) {
+                                                Spacer(Modifier.height(3.dp * splitP))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(3.dp * splitP)
+                                                        .graphicsLayer { alpha = splitP }
+                                                        .clip(RoundedCornerShape(1.5.dp))
+                                                        .background(compactTrackColor)
+                                                        .drawBehind {
+                                                            val p = steppedProgress.value.coerceIn(0f, 1f)
+                                                            if (p > 0f) {
+                                                                drawRoundRect(
+                                                                    color = timerColor,
+                                                                    size = Size(size.width * p, size.height),
+                                                                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                                                                )
+                                                            }
+                                                        }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val hotpCfg = displayedTotpConfig?.takeIf { it.isHotp }
+                                    if (hotpCfg != null) {
+                                        val hotpBtnWidthDp = lerpDp(syncedRandomWidthDp, slotHeightDp, splitP)
+                                        Box(
+                                            modifier = Modifier
+                                                .height(slotHeightDp)
+                                                .width(hotpBtnWidthDp)
+                                                .graphicsLayer { alpha = timerAlpha }
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(slotSurfaceBg)
+                                                .jellyClickable(enabled = !isAnyConfigOpen) {
+                                                    LaClaveHaptics.tick(view)
+                                                    onIncrementHotp(TotpExchangeService.secretFingerprint(hotpCfg))
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = s.cdRefreshHotp,
+                                                tint = activeAccent,
+                                                modifier = Modifier.size(dimens.iconSm)
+                                            )
+                                        }
+                                    } else {
+                                        val fullTimerProgress = (1f - splitP).coerceIn(0f, 1f)
+                                        if (fullTimerProgress > 0.02f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(slotHeightDp)
+                                                    .width(syncedRandomWidthDp * fullTimerProgress)
+                                                    .graphicsLayer { alpha = timerAlpha * fullTimerProgress }
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(slotSurfaceBg)
+                                                    .drawBehind {
+                                                        val p = steppedProgress.value.coerceIn(0f, 1f)
+                                                        if (p > 0f) {
+                                                            drawRect(
+                                                                color = timerFillColor,
+                                                                size = Size(size.width * p, size.height)
+                                                            )
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = snap?.let { "${it.remainingSeconds}s" } ?: "--",
+                                                    fontSize = dimens.textSm,
+                                                    fontWeight = LaClaveBoldWeight,
+                                                    color = timerColor,
+                                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 未配置态居中三者严格等距，动态采样整体宽以随容器延展逐帧同步归中
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .onSizeChanged { size ->
+                                            if (size.width > 0) idleContentWidthPx = size.width
+                                        }
+                                        .graphicsLayer { alpha = hintAlpha },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Spacer(modifier = Modifier.size(idleIconSizeDp))
+                                    Text(
+                                        text = s.editorTotpAdd,
+                                        fontSize = dimens.textBase,
+                                        fontWeight = LaClaveBoldWeight,
+                                        color = mutedColor,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = "TOTP",
+                                        fontSize = dimens.textBase,
+                                        fontWeight = LaClaveBoldWeight,
+                                        color = mutedColor,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
-                                if (moveP > 0.01f) {
-                                    Icon(
-                                        imageVector = TotpBadgeIcon,
-                                        contentDescription = null,
-                                        tint = animatedIconTint,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .alpha(moveP)
+
+                                // 独立图标层：未配置随容器延展实时居中；配置后左移到位并放大反色
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .graphicsLayer { translationX = iconCurrentLeftPx }
+                                        .size(animatedIconSizeDp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (moveP < 0.99f) {
+                                        Icon(
+                                            imageVector = TotpOffBadgeIcon,
+                                            contentDescription = null,
+                                            tint = animatedIconTint,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .alpha(1f - moveP)
+                                        )
+                                    }
+                                    if (moveP > 0.01f) {
+                                        Icon(
+                                            imageVector = if (isHotpConfigured) HotpBadgeIcon else TotpBadgeIcon,
+                                            contentDescription = null,
+                                            tint = animatedIconTint,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .alpha(moveP)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 右栏 Passkey 入口条：与上方分类显示框 1:1 对齐；已绑定呈主题色，解绑未删时保留未配置 TOTP 同款灰底外框与斜杠 PA/SS 图标
+                            if (pkAlpha > 0.01f) {
+                                val pkScale = 0.94f + 0.06f * pkAlpha
+                                val pkBarBg by animateColorAsState(
+                                    targetValue = if (isDisplayedPasskeyBound) {
+                                        activeAccent.copy(alpha = if (isDark) 0.16f else 0.11f)
+                                    } else {
+                                        cancelBg
+                                    },
+                                    animationSpec = tween(220),
+                                    label = "editor_pk_bar_bg"
+                                )
+                                val pkBarBorder by animateColorAsState(
+                                    targetValue = if (isDisplayedPasskeyBound) {
+                                        borderColor.copy(alpha = 0f)
+                                    } else {
+                                        borderColor
+                                    },
+                                    animationSpec = tween(220),
+                                    label = "editor_pk_bar_border"
+                                )
+                                val pkBarFg by animateColorAsState(
+                                    targetValue = if (isDisplayedPasskeyBound) activeAccent else mutedColor,
+                                    animationSpec = tween(220),
+                                    label = "editor_pk_bar_fg"
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .width(passkeyWidthDp)
+                                        .height(editorSingleLineBoxHeightDp)
+                                        .graphicsLayer {
+                                            alpha = pkAlpha
+                                            scaleX = pkScale
+                                            scaleY = pkScale
+                                        }
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(pkBarBg)
+                                        .border(1.dp, pkBarBorder, RoundedCornerShape(14.dp))
+                                        .jellyClickable(enabled = !isAnyConfigOpen && hasDisplayedPasskeySlot) {
+                                            onOpenPasskeyDetail(selectedColorHex)
+                                        }
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    AnimatedContent(
+                                        targetState = isDisplayedPasskeyBound,
+                                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                                        label = "editor_pk_icon"
+                                    ) { bound ->
+                                        Icon(
+                                            imageVector = if (bound) PasskeyBadgeIcon else PasskeyOffBadgeIcon,
+                                            contentDescription = null,
+                                            tint = pkBarFg,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = s.editorPasskeyLabel,
+                                        fontSize = dimens.textSm,
+                                        fontWeight = LaClaveBoldWeight,
+                                        color = pkBarFg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    if (isDisplayedPasskeyBound && latchedPasskeyCount > 1) {
+                                        Spacer(Modifier.width(5.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(activeAccent.copy(alpha = if (isDark) 0.24f else 0.16f))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "$latchedPasskeyCount",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = LaClaveBoldWeight,
+                                                color = activeAccent,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1762,6 +2148,7 @@ fun PassEditorDrawer(
                                 uris = cachedUris,
                                 totpUri = cachedTotpUri?.takeIf { it.isNotBlank() }
                             )
+                            lastGeneratedPassword = null
                             onSave(note)
                         }
                     )

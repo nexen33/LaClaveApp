@@ -108,6 +108,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.zIndex
 import com.jc.laclave.core.autofill.VaultMatcher
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.passkey.PasskeyCredentialDto
 import com.jc.laclave.core.totp.ImportedTotpDto
 import com.jc.laclave.core.totp.TotpExchangeService
 import com.jc.laclave.ui.components.LaClaveHaptics
@@ -127,6 +128,7 @@ import kotlin.math.sin
 fun HomeSearchScreen(
     notes: List<PassNoteDto>,
     importedTotps: List<ImportedTotpDto> = emptyList(),
+    passkeys: List<PasskeyCredentialDto> = emptyList(),
     searchQuery: String,
     debouncedQuery: String,
     expandedCardId: Long?,
@@ -146,7 +148,8 @@ fun HomeSearchScreen(
     onCopyAccount: (String) -> Unit,
     onCopyPassword: (String) -> Unit,
     onCopyExtraLine: (String) -> Unit,
-    onCopyTotp: (String, Int) -> Unit = { _, _ -> }
+    onCopyTotp: (String, Int) -> Unit = { _, _ -> },
+    onIncrementHotp: (String) -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
     val dimens = LocalLaClaveDimens.current
@@ -158,6 +161,9 @@ fun HomeSearchScreen(
     val trimmed = debouncedQuery.trim()
     val rawResults = remember(notes, trimmed) {
         VaultMatcher.searchNotes(notes, trimmed)
+    }
+    val passkeysByEntryId = remember(passkeys) {
+        passkeys.filter { it.entryId != null }.groupBy { it.entryId!! }
     }
     var isClearingSearch by remember { mutableStateOf(false) }
     var lockedHeaderText by remember { mutableStateOf("") }
@@ -381,6 +387,7 @@ fun HomeSearchScreen(
                                 isExpanded = cardSingleOrExpanded,
                                 isPasswordVisible = note.id in visiblePasswordIds,
                                 allowPasswordCopy = allowPasswordCopy,
+                                boundPasskeys = passkeysByEntryId[note.id].orEmpty(),
                                 onToggleExpand = {
                                     if (results.size > 1 && !cardSingleOrExpanded) {
                                         LaClaveHaptics.lightImpact(view)
@@ -393,6 +400,7 @@ fun HomeSearchScreen(
                                 onCopyPassword = onCopyPassword,
                                 onCopyExtraLine = onCopyExtraLine,
                                 onCopyTotp = onCopyTotp,
+                                onIncrementHotp = onIncrementHotp,
                                 modifier = Modifier
                                     .zIndex((10 + index).toFloat())
                                     .offset(y = offsetY)
@@ -479,6 +487,7 @@ fun HomeSearchScreen(
             visible = showExpandedPanel && trimmed.isEmpty() && !isImeOpen,
             bottomPadding = 85.dp + 44.dp + 14.dp,
             onCopyTotp = onCopyTotp,
+            onIncrementHotp = onIncrementHotp,
             onPersistOrder = onPersistTotpQuickOrder,
             onDraggingStateChanged = { isQuickTotpDragging = it },
             modifier = Modifier.zIndex(2f)

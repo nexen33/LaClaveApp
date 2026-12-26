@@ -5,13 +5,17 @@ import com.jc.laclave.core.crypto.BackupCryptoDto
 import com.jc.laclave.core.crypto.BackupExportOptions
 import com.jc.laclave.core.crypto.BackupImportResult
 import com.jc.laclave.core.crypto.BackupKdfDto
+import com.jc.laclave.core.crypto.BackupPasskeyVaultDto
 import com.jc.laclave.core.crypto.BackupTotpExportScope
 import com.jc.laclave.core.crypto.BackupTotpPoolVaultDto
 import com.jc.laclave.core.crypto.BackupV2PackageDto
 import com.jc.laclave.core.crypto.CryptoJson
 import com.jc.laclave.core.crypto.LegacyOpenSslDecryptor
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.crypto.PasskeyBackupItemDto
+import com.jc.laclave.core.crypto.PasskeyBackupPayloadDto
 import com.jc.laclave.core.crypto.TotpPoolBackupPayloadDto
+import com.jc.laclave.core.passkey.PasskeyImportRecord
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -28,9 +32,12 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 object BackupCryptoService {
 
     const val BACKUP_PBKDF2_ITERATIONS = 600_000
+    const val MIN_IMPORT_PBKDF2_ITERATIONS = 10_000
+    const val MAX_IMPORT_PBKDF2_ITERATIONS = 2_000_000
     const val MAX_BACKUP_IMPORT_BYTES = 10 * 1024 * 1024
     private const val SALT_BYTES = 16
     private const val TOTP_POOL_HKDF_INFO = "laclave-v2-totp-pool"
+    private const val PASSKEY_VAULT_HKDF_INFO = "laclave-v2-passkey-vault"
     private val secureRandom = SecureRandom()
 
     fun deriveBackupKey(
@@ -51,7 +58,8 @@ object BackupCryptoService {
         password: CharArray,
         options: BackupExportOptions = BackupExportOptions(),
         poolTotpUris: List<String> = emptyList(),
-        quickTotpOrderKeys: List<String> = emptyList()
+        quickTotpOrderKeys: List<String> = emptyList(),
+        passkeys: List<PasskeyBackupItemDto> = emptyList()
     ): String {
         require(password.isNotEmpty() && password.any { !it.isWhitespace() }) {
             "导出密钥不能为空"
@@ -137,6 +145,49 @@ object BackupCryptoService {
                 null
             }
 
+            // 仅当携带通行密钥且库内存在记录时写入可选扩展块，旧版客户端自动忽略保持向前兼容
+            val passkeyVaultDto = if (options.includePasskeys && passkeys.isNotEmpty()) {
+                val subkey = AesGcmCipher.deriveHkdfSha256(
+                    ikm = key,
+                    info = PASSKEY_VAULT_HKDF_INFO.toByteArray(Charsets.UTF_8),
+                    salt = salt
+                )
+                try {
+                    val aad = checksum.toByteArray(Charsets.UTF_8)
+                    val pkPayload = PasskeyBackupPayloadDto(
+                        version = 1,
+                        passkeys = passkeys
+                    )
+                    val pkPlain = CryptoJson.compact.encodeToString(pkPayload)
+                    val pkEnc = AesGcmCipher.encrypt(subkey, pkPlain, aad)
+                    if (pkEnc.iv == encrypted.iv || pkEnc.iv == poolVaultDto?.crypto?.iv) {
+                        throw IllegalStateException("导出前安全自检失败：通行密钥扩展块 IV 冲突")
+                    }
+                    val pkChecksum = AesGcmCipher.computeSha256Hex(pkEnc.ciphertext)
+
+                    // 通行密钥扩展块同步执行自解密与反序列化闭环校验
+                    val verifiedPkPlain = AesGcmCipher.decrypt(subkey, pkEnc.ciphertext, pkEnc.iv, aad)
+                    if (AesGcmCipher.computeSha256Hex(pkPlain) != AesGcmCipher.computeSha256Hex(verifiedPkPlain)) {
+                        throw IllegalStateException("导出前完整性自检失败：通行密钥扩展块校验不匹配")
+                    }
+                    CryptoJson.compact.decodeFromString<PasskeyBackupPayloadDto>(verifiedPkPlain)
+
+                    BackupPasskeyVaultDto(
+                        crypto = BackupCryptoDto(
+                            algorithm = "AES-256-GCM",
+                            iv = pkEnc.iv,
+                            tagLength = pkEnc.tagLength
+                        ),
+                        ciphertext = pkEnc.ciphertext,
+                        checksum = pkChecksum
+                    )
+                } finally {
+                    AesGcmCipher.wipe(subkey)
+                }
+            } else {
+                null
+            }
+
             val pkg = BackupV2PackageDto(
                 format = "laclave_vault_backup",
                 version = 2,
@@ -154,7 +205,8 @@ object BackupCryptoService {
                 ),
                 ciphertext = encrypted.ciphertext,
                 checksum = checksum,
-                totpPoolVault = poolVaultDto
+                totpPoolVault = poolVaultDto,
+                passkeyVault = passkeyVaultDto
             )
             CryptoJson.pretty.encodeToString(pkg)
         } finally {
@@ -164,6 +216,7 @@ object BackupCryptoService {
 
     fun importBackupSmart(rawContent: String, password: CharArray): BackupImportResult {
         val s = com.jc.laclave.ui.i18n.AppStringsRegistry.current
+        require(rawContent.length <= MAX_BACKUP_IMPORT_BYTES) { s.errBackupDecryptFailed }
         val trimmed = rawContent.trim()
         require(trimmed.isNotEmpty()) { s.errBackupEmpty }
         require(password.isNotEmpty() && password.any { !it.isWhitespace() }) { s.errBackupKeyEmpty }
@@ -195,18 +248,34 @@ object BackupCryptoService {
                 }
             }
 
-            val salt = Base64.decode(v2Pkg.kdf.salt)
+            val passkeyVault = v2Pkg.passkeyVault
+            if (passkeyVault != null) {
+                val computedPasskeyChecksum = AesGcmCipher.computeSha256Hex(passkeyVault.ciphertext)
+                if (computedPasskeyChecksum != passkeyVault.checksum) {
+                    throw IllegalArgumentException(s.errBackupPasskeyVaultMismatch)
+                }
+            }
+
             val iterations = if (v2Pkg.kdf.iterations > 0) v2Pkg.kdf.iterations else BACKUP_PBKDF2_ITERATIONS
-            val key = deriveBackupKey(password, salt, iterations)
+            if (iterations !in MIN_IMPORT_PBKDF2_ITERATIONS..MAX_IMPORT_PBKDF2_ITERATIONS) {
+                throw IllegalArgumentException(s.errBackupDecryptFailed)
+            }
+            var key: ByteArray? = null
             return try {
-                val decrypted = AesGcmCipher.decrypt(key, v2Pkg.ciphertext, v2Pkg.crypto.iv)
+                val salt = Base64.decode(v2Pkg.kdf.salt.trim())
+                if (salt.size !in 8..64) {
+                    throw IllegalArgumentException(s.errBackupDecryptFailed)
+                }
+                val derivedKey = deriveBackupKey(password, salt, iterations)
+                key = derivedKey
+                val decrypted = AesGcmCipher.decrypt(derivedKey, v2Pkg.ciphertext, v2Pkg.crypto.iv)
                 val notes = CryptoJson.compact.decodeFromString<List<PassNoteDto>>(decrypted)
 
                 var restoredPoolUris: List<String> = emptyList()
                 var restoredQuickOrder: List<String> = emptyList()
                 if (poolVault != null) {
                     val subkey = AesGcmCipher.deriveHkdfSha256(
-                        ikm = key,
+                        ikm = derivedKey,
                         info = TOTP_POOL_HKDF_INFO.toByteArray(Charsets.UTF_8),
                         salt = salt
                     )
@@ -221,11 +290,45 @@ object BackupCryptoService {
                     }
                 }
 
+                var restoredPasskeys: List<PasskeyImportRecord> = emptyList()
+                if (passkeyVault != null) {
+                    val subkey = AesGcmCipher.deriveHkdfSha256(
+                        ikm = derivedKey,
+                        info = PASSKEY_VAULT_HKDF_INFO.toByteArray(Charsets.UTF_8),
+                        salt = salt
+                    )
+                    try {
+                        val aad = v2Pkg.checksum.toByteArray(Charsets.UTF_8)
+                        val pkPlain = AesGcmCipher.decrypt(subkey, passkeyVault.ciphertext, passkeyVault.crypto.iv, aad)
+                        val pkPayload = CryptoJson.compact.decodeFromString<PasskeyBackupPayloadDto>(pkPlain)
+                        restoredPasskeys = pkPayload.passkeys.map { item ->
+                            PasskeyImportRecord(
+                                credentialId = item.credentialId,
+                                rpId = item.rpId,
+                                rpName = item.rpName,
+                                userHandle = item.userHandle,
+                                userName = item.userName,
+                                userDisplayName = item.userDisplayName,
+                                privateKeyPkcs8Base64 = item.privateKeyPkcs8,
+                                origin = item.origin,
+                                entryId = item.entryId,
+                                algorithm = item.algorithm,
+                                signCount = item.signCount,
+                                createdAt = item.createdAt,
+                                lastUsedAt = item.lastUsedAt
+                            )
+                        }
+                    } finally {
+                        AesGcmCipher.wipe(subkey)
+                    }
+                }
+
                 BackupImportResult(
                     notes = notes,
                     version = 2,
                     poolTotpUris = restoredPoolUris,
-                    quickTotpOrderKeys = restoredQuickOrder
+                    quickTotpOrderKeys = restoredQuickOrder,
+                    passkeys = restoredPasskeys
                 )
             } catch (_: Exception) {
                 throw IllegalArgumentException(s.errBackupDecryptFailed)

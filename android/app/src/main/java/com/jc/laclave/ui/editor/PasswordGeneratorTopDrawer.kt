@@ -4,7 +4,6 @@ import android.graphics.BlurMaskFilter
 import android.graphics.RectF
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -61,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,8 +100,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,6 +123,8 @@ import com.jc.laclave.ui.theme.parseHexColor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
@@ -163,6 +168,11 @@ fun PasswordGeneratorTopDrawer(
 
     var workingConfig by remember { mutableStateOf(savedConfig) }
     var generatedPassword by remember { mutableStateOf(PasswordGenerator.generate(savedConfig)) }
+    val isWordlistLoaded by PasswordGenerator.isWordlistLoaded.collectAsState()
+    var displayedPassphraseMode by remember { mutableStateOf(savedConfig.isPassphraseMode) }
+    val modeTextMotion = remember { Animatable(0f) } // 0=静止, -1=上浮退场至透明, +1=下方透明待进场
+    val modeTextExitEase = remember { CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f) }
+    val modeTextEnterEase = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f) }
     var showSavedBadge by remember { mutableStateOf(false) }
     var isSavingConfig by remember { mutableStateOf(false) }
     var savedBadgeJob by remember { mutableStateOf<Job?>(null) }
@@ -175,11 +185,38 @@ fun PasswordGeneratorTopDrawer(
             isSavingConfig = false
             checkDrawProgress.snapTo(0f)
             workingConfig = savedConfig
+            displayedPassphraseMode = savedConfig.isPassphraseMode
+            modeTextMotion.snapTo(0f)
             generatedPassword = PasswordGenerator.generate(savedConfig)
         } else {
             savedBadgeJob?.cancel()
             showSavedBadge = false
             checkDrawProgress.snapTo(0f)
+        }
+    }
+    LaunchedEffect(isOpen, workingConfig.isPassphraseMode) {
+        if (!isOpen) return@LaunchedEffect
+        val targetMode = workingConfig.isPassphraseMode
+        if (targetMode == displayedPassphraseMode) {
+            if (modeTextMotion.value != 0f) {
+                modeTextMotion.animateTo(0f, tween(240, easing = modeTextEnterEase))
+            }
+            return@LaunchedEffect
+        }
+        // 对齐全局语言切换纯文本微位移呼吸过渡（130ms 轻上浮淡出 -> 切字 -> 240ms EmphasizedDecelerate 从下方轻落位）
+        val remainingExitMs = (130f * (1f - abs(modeTextMotion.value)).coerceIn(0f, 1f))
+            .toInt()
+            .coerceAtLeast(24)
+        modeTextMotion.animateTo(-1f, tween(remainingExitMs, easing = modeTextExitEase))
+        displayedPassphraseMode = targetMode
+        modeTextMotion.snapTo(1f)
+        modeTextMotion.animateTo(0f, tween(240, easing = modeTextEnterEase))
+    }
+    val modeTextAlpha = (1f - abs(modeTextMotion.value)).coerceIn(0f, 1f)
+    val modeTextOffsetYDp = modeTextMotion.value * 3.5f
+    LaunchedEffect(isOpen, isWordlistLoaded) {
+        if (isOpen && isWordlistLoaded && workingConfig.isPassphraseMode) {
+            generatedPassword = PasswordGenerator.generate(workingConfig)
         }
     }
 
@@ -194,7 +231,7 @@ fun PasswordGeneratorTopDrawer(
     }
 
     fun updateWorkingConfig(next: PasswordGenConfig) {
-        if (!next.hasAnyClass) {
+        if (!next.isPassphraseMode && !next.hasAnyClass) {
             onShowAlert(s.pwdGenMinOneCharsetToast)
             return
         }
@@ -203,6 +240,24 @@ fun PasswordGeneratorTopDrawer(
         scope.launch { checkDrawProgress.snapTo(0f) }
         workingConfig = next
         generatedPassword = PasswordGenerator.generate(next)
+    }
+
+    fun toggleCharset(
+        isIncludedInMemory: (PasswordGenConfig) -> Boolean,
+        applyInCharMode: (PasswordGenConfig) -> PasswordGenConfig,
+        soloFromPassphrase: () -> PasswordGenConfig
+    ) {
+        val next = if (workingConfig.isPassphraseMode) {
+            // 命中原有字符记忆态则整体恢复记忆组合；未命中则单选用户实际点击的字符类
+            if (isIncludedInMemory(workingConfig)) {
+                workingConfig.copy(isPassphraseMode = false)
+            } else {
+                soloFromPassphrase()
+            }
+        } else {
+            applyInCharMode(workingConfig)
+        }
+        updateWorkingConfig(next)
     }
 
     val slideProgress = remember { Animatable(0f) }
@@ -365,6 +420,9 @@ fun PasswordGeneratorTopDrawer(
                         ExemptLargeOnlyFontScale {
                             val titleDimens = LocalLaClaveDimens.current
                             Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -375,12 +433,17 @@ fun PasswordGeneratorTopDrawer(
                                     modifier = Modifier.size(titleDimens.iconBase)
                                 )
                                 Text(
-                                    text = s.pwdGenTitle,
+                                    text = if (displayedPassphraseMode) s.pwdGenPassphraseTitle else s.pwdGenTitle,
                                     fontSize = titleDimens.text2xl,
                                     fontWeight = FontWeight.Black,
                                     color = primaryText,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = modeTextAlpha
+                                        translationY = modeTextOffsetYDp * this.density
+                                    }
                                 )
                             }
                         }
@@ -469,9 +532,10 @@ fun PasswordGeneratorTopDrawer(
                             .padding(horizontal = 25.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // 板块 1：无外框透明主题色密码展示区（≤16 单行 / >16 双行 iOS 丝滑切换 + 右侧横向双大按钮）
+                        // 板块 1：无外框透明主题色密码/短语展示区（字符模式 ≤16 单行 / 短语模式按 "-" 词边界 ≤18 折行）
                         PasswordPreviewBox(
                             password = generatedPassword,
+                            isPassphraseMode = workingConfig.isPassphraseMode,
                             accent = accent,
                             primaryText = primaryText,
                             isDark = isDark,
@@ -483,7 +547,11 @@ fun PasswordGeneratorTopDrawer(
                             onCopy = { onCopyPassword(generatedPassword) }
                         )
 
-                        // 板块 2：长度调节区（白底 3D 跷跷板纯胶囊加减器 + 平面圆点与锚点短竖刻度条 + 一体式微尖嘴游标）
+                        // 板块 2：双模长度/词数调节区（文字与顶栏共享单源轻呼吸微位移 + 实体游标连续滑行与刻度连续形变）
+                        val isPassphrase = workingConfig.isPassphraseMode
+                        val sliderValue = if (isPassphrase) workingConfig.safePassphraseWords else workingConfig.safeLength
+                        val sliderMin = if (isPassphrase) PasswordGenConfig.MIN_PASSPHRASE_WORDS else PasswordGenConfig.MIN_LENGTH
+                        val sliderMax = if (isPassphrase) PasswordGenConfig.MAX_PASSPHRASE_WORDS else PasswordGenConfig.MAX_LENGTH
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -494,53 +562,106 @@ fun PasswordGeneratorTopDrawer(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = s.pwdGenLength,
+                                    text = if (displayedPassphraseMode) s.pwdGenWordCount else s.pwdGenLength,
                                     fontSize = dimens.textSm,
                                     fontWeight = LaClaveBoldWeight,
-                                    color = muted
+                                    color = muted,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = modeTextAlpha
+                                        translationY = modeTextOffsetYDp * this.density
+                                    }
                                 )
                                 SeesawLengthStepperCapsule(
-                                    length = workingConfig.safeLength,
+                                    value = sliderValue,
+                                    minValue = sliderMin,
+                                    maxValue = sliderMax,
+                                    valueText = if (displayedPassphraseMode) {
+                                        s.pwdGenWordCountUnit(workingConfig.safePassphraseWords)
+                                    } else {
+                                        s.pwdGenLengthUnit(workingConfig.safeLength)
+                                    },
+                                    textAlpha = modeTextAlpha,
+                                    textOffsetYDp = modeTextOffsetYDp,
+                                    decreaseDesc = if (isPassphrase) s.cdDecreaseWordCount else s.cdDecreaseLength,
+                                    increaseDesc = if (isPassphrase) s.cdIncreaseWordCount else s.cdIncreaseLength,
                                     accent = accent,
                                     muted = muted,
                                     isDark = isDark,
                                     enabled = isOpen,
                                     onStep = { delta ->
-                                        val next = (workingConfig.safeLength + delta)
-                                            .coerceIn(PasswordGenConfig.MIN_LENGTH, PasswordGenConfig.MAX_LENGTH)
-                                        if (next != workingConfig.safeLength) {
+                                        val next = (sliderValue + delta).coerceIn(sliderMin, sliderMax)
+                                        if (next != sliderValue) {
                                             LaClaveHaptics.tick(view)
-                                            updateWorkingConfig(workingConfig.copy(length = next))
+                                            updateWorkingConfig(
+                                                if (isPassphrase) workingConfig.copy(passphraseWords = next)
+                                                else workingConfig.copy(length = next)
+                                            )
                                         }
                                     }
                                 )
                             }
                             FlatDotsLengthSlider(
-                                length = workingConfig.safeLength,
+                                isPassphraseMode = isPassphrase,
+                                displayedPassphraseMode = displayedPassphraseMode,
+                                endpointTextAlpha = modeTextAlpha,
+                                endpointTextOffsetYDp = modeTextOffsetYDp,
+                                charLength = workingConfig.safeLength,
+                                wordCount = workingConfig.safePassphraseWords,
+                                sliderDesc = if (isPassphrase) s.cdWordCountSlider(sliderValue) else s.cdLengthSlider(sliderValue),
                                 accent = accent,
                                 muted = muted,
                                 isDark = isDark,
                                 enabled = isOpen,
-                                onLengthChange = { nextLen ->
-                                    if (nextLen != workingConfig.safeLength) {
+                                onValueChange = { nextVal ->
+                                    if (nextVal != sliderValue) {
                                         LaClaveHaptics.tick(view)
-                                        updateWorkingConfig(workingConfig.copy(length = nextLen))
+                                        updateWorkingConfig(
+                                            if (isPassphrase) workingConfig.copy(passphraseWords = nextVal)
+                                            else workingConfig.copy(length = nextVal)
+                                        )
                                     }
                                 }
                             )
                         }
 
-                        // 板块 3：包含字符选择区（2x2 中文双列整齐排布）
+                        // 板块 3：包含字符 + 右对齐互斥「记忆短语」开关（复用零缩放互斥复选框动效）
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = s.pwdGenIncludeChars,
-                                fontSize = dimens.textSm,
-                                fontWeight = LaClaveBoldWeight,
-                                color = muted
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = s.pwdGenIncludeChars,
+                                        fontSize = dimens.textSm,
+                                        fontWeight = LaClaveBoldWeight,
+                                        color = muted
+                                    )
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    LaClaveSmoothCheckboxRow(
+                                        label = s.pwdGenPassphraseMode,
+                                        checked = workingConfig.isPassphraseMode,
+                                        accentColor = accent,
+                                        onAccent = onAccent,
+                                        primaryText = primaryText,
+                                        mutedText = muted,
+                                        enabled = isOpen,
+                                        spacing = 8.dp,
+                                        onToggle = {
+                                            updateWorkingConfig(
+                                                workingConfig.copy(isPassphraseMode = !workingConfig.isPassphraseMode)
+                                            )
+                                        }
+                                    )
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -551,7 +672,7 @@ fun PasswordGeneratorTopDrawer(
                                 ) {
                                     LaClaveSmoothCheckboxRow(
                                         label = s.pwdGenUpper,
-                                        checked = workingConfig.includeUpper,
+                                        checked = !workingConfig.isPassphraseMode && workingConfig.includeUpper,
                                         accentColor = accent,
                                         onAccent = onAccent,
                                         primaryText = primaryText,
@@ -559,12 +680,24 @@ fun PasswordGeneratorTopDrawer(
                                         enabled = isOpen,
                                         spacing = 8.dp,
                                         onToggle = {
-                                            updateWorkingConfig(workingConfig.copy(includeUpper = !workingConfig.includeUpper))
+                                            toggleCharset(
+                                                isIncludedInMemory = { it.includeUpper },
+                                                applyInCharMode = { it.copy(includeUpper = !it.includeUpper) },
+                                                soloFromPassphrase = {
+                                                    workingConfig.copy(
+                                                        isPassphraseMode = false,
+                                                        includeUpper = true,
+                                                        includeLower = false,
+                                                        includeDigits = false,
+                                                        includeSymbols = false
+                                                    )
+                                                }
+                                            )
                                         }
                                     )
                                     LaClaveSmoothCheckboxRow(
                                         label = s.pwdGenLower,
-                                        checked = workingConfig.includeLower,
+                                        checked = !workingConfig.isPassphraseMode && workingConfig.includeLower,
                                         accentColor = accent,
                                         onAccent = onAccent,
                                         primaryText = primaryText,
@@ -572,7 +705,19 @@ fun PasswordGeneratorTopDrawer(
                                         enabled = isOpen,
                                         spacing = 8.dp,
                                         onToggle = {
-                                            updateWorkingConfig(workingConfig.copy(includeLower = !workingConfig.includeLower))
+                                            toggleCharset(
+                                                isIncludedInMemory = { it.includeLower },
+                                                applyInCharMode = { it.copy(includeLower = !it.includeLower) },
+                                                soloFromPassphrase = {
+                                                    workingConfig.copy(
+                                                        isPassphraseMode = false,
+                                                        includeUpper = false,
+                                                        includeLower = true,
+                                                        includeDigits = false,
+                                                        includeSymbols = false
+                                                    )
+                                                }
+                                            )
                                         }
                                     )
                                 }
@@ -582,7 +727,7 @@ fun PasswordGeneratorTopDrawer(
                                 ) {
                                     LaClaveSmoothCheckboxRow(
                                         label = s.pwdGenDigits,
-                                        checked = workingConfig.includeDigits,
+                                        checked = !workingConfig.isPassphraseMode && workingConfig.includeDigits,
                                         accentColor = accent,
                                         onAccent = onAccent,
                                         primaryText = primaryText,
@@ -590,12 +735,24 @@ fun PasswordGeneratorTopDrawer(
                                         enabled = isOpen,
                                         spacing = 8.dp,
                                         onToggle = {
-                                            updateWorkingConfig(workingConfig.copy(includeDigits = !workingConfig.includeDigits))
+                                            toggleCharset(
+                                                isIncludedInMemory = { it.includeDigits },
+                                                applyInCharMode = { it.copy(includeDigits = !it.includeDigits) },
+                                                soloFromPassphrase = {
+                                                    workingConfig.copy(
+                                                        isPassphraseMode = false,
+                                                        includeUpper = false,
+                                                        includeLower = false,
+                                                        includeDigits = true,
+                                                        includeSymbols = false
+                                                    )
+                                                }
+                                            )
                                         }
                                     )
                                     LaClaveSmoothCheckboxRow(
                                         label = s.pwdGenSymbols,
-                                        checked = workingConfig.includeSymbols,
+                                        checked = !workingConfig.isPassphraseMode && workingConfig.includeSymbols,
                                         accentColor = accent,
                                         onAccent = onAccent,
                                         primaryText = primaryText,
@@ -603,7 +760,19 @@ fun PasswordGeneratorTopDrawer(
                                         enabled = isOpen,
                                         spacing = 8.dp,
                                         onToggle = {
-                                            updateWorkingConfig(workingConfig.copy(includeSymbols = !workingConfig.includeSymbols))
+                                            toggleCharset(
+                                                isIncludedInMemory = { it.includeSymbols },
+                                                applyInCharMode = { it.copy(includeSymbols = !it.includeSymbols) },
+                                                soloFromPassphrase = {
+                                                    workingConfig.copy(
+                                                        isPassphraseMode = false,
+                                                        includeUpper = false,
+                                                        includeLower = false,
+                                                        includeDigits = false,
+                                                        includeSymbols = true
+                                                    )
+                                                }
+                                            )
                                         }
                                     )
                                 }
@@ -663,6 +832,7 @@ private fun AnimatedCheckmarkPath(
 @Composable
 private fun PasswordPreviewBox(
     password: String,
+    isPassphraseMode: Boolean,
     accent: Color,
     primaryText: Color,
     isDark: Boolean,
@@ -671,11 +841,18 @@ private fun PasswordPreviewBox(
     onCopy: () -> Unit
 ) {
     val dimens = LocalLaClaveDimens.current
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
     val previewBg = accent.copy(alpha = if (isDark) 0.14f else 0.09f)
     val actionTileBg = accent.copy(alpha = if (isDark) 0.24f else 0.16f)
-    val isTwoLines = password.length > 16
-    val line1 = if (isTwoLines) password.substring(0, 16) else password
-    val line2 = if (isTwoLines) password.substring(16) else ""
+    val (line1, line2) = if (isPassphraseMode) {
+        PasswordGenerator.splitPassphraseLines(password, PasswordGenerator.MAX_PASSPHRASE_LINE_CHARS)
+    } else if (password.length > 16) {
+        password.substring(0, 16) to password.substring(16)
+    } else {
+        password to ""
+    }
+    val isTwoLines = line2.isNotEmpty()
     var latchedLine2 by remember { mutableStateOf(line2) }
     if (line2.isNotEmpty()) latchedLine2 = line2
 
@@ -698,16 +875,37 @@ private fun PasswordPreviewBox(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .padding(end = 10.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
+                val resolvedFontSize = if (isPassphraseMode) {
+                    val availPx = with(density) { maxWidth.toPx() }
+                    val baseStyle = TextStyle(
+                        fontSize = dimens.textXl,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = LaClaveBoldWeight
+                    )
+                    val w1 = textMeasurer.measure(line1, style = baseStyle, maxLines = 1, softWrap = false).size.width
+                    val w2 = if (line2.isNotEmpty()) {
+                        textMeasurer.measure(line2, style = baseStyle, maxLines = 1, softWrap = false).size.width
+                    } else 0
+                    val maxLineW = maxOf(w1, w2).toFloat()
+                    if (availPx > 0f && maxLineW > availPx) {
+                        (dimens.textXl.value * (availPx / maxLineW) * 0.985f)
+                            .coerceAtLeast(dimens.textSm.value).sp
+                    } else {
+                        dimens.textXl
+                    }
+                } else {
+                    dimens.textXl
+                }
                 Text(
                     text = line1,
-                    fontSize = dimens.textXl,
+                    fontSize = resolvedFontSize,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = LaClaveBoldWeight,
                     color = primaryText,
@@ -725,7 +923,7 @@ private fun PasswordPreviewBox(
                 ) {
                     Text(
                         text = if (isTwoLines) line2 else latchedLine2,
-                        fontSize = dimens.textXl,
+                        fontSize = resolvedFontSize,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = LaClaveBoldWeight,
                         color = primaryText,
@@ -810,14 +1008,21 @@ private fun TactileActionTileButton(
 }
 
 /**
- * 白底纯胶囊 3D 跷跷板长度加减器：
- * - 两端半圆纯胶囊，浅色纯白底 + 极细浅灰边框，位数与加减号使用主题色
+ * 白底纯胶囊 3D 跷跷板步进加减器（字符长度 / 短语词数通用）：
+ * - 两端半圆纯胶囊，浅色纯白底 + 极细浅灰边框，数值与加减号使用主题色
  * - 近透视 (cameraDistance = 5f * density) + 绕中心轴 rotationY ±14° 呈现真实单侧下沉跷跷板手感
- * - 到达 6 / 32 极限时对应加减号置灰并禁用该侧按压倾角
+ * - 到达边界极限时对应加减号置灰并禁用该侧按压倾角
  */
 @Composable
 private fun SeesawLengthStepperCapsule(
-    length: Int,
+    value: Int,
+    minValue: Int,
+    maxValue: Int,
+    valueText: String,
+    textAlpha: Float,
+    textOffsetYDp: Float,
+    decreaseDesc: String,
+    increaseDesc: String,
     accent: Color,
     muted: Color,
     isDark: Boolean,
@@ -826,8 +1031,8 @@ private fun SeesawLengthStepperCapsule(
 ) {
     val dimens = LocalLaClaveDimens.current
     val density = LocalDensity.current
-    val canDecrease = enabled && length > PasswordGenConfig.MIN_LENGTH
-    val canIncrease = enabled && length < PasswordGenConfig.MAX_LENGTH
+    val canDecrease = enabled && value > minValue
+    val canIncrease = enabled && value < maxValue
 
     val minusInteraction = remember { MutableInteractionSource() }
     val plusInteraction = remember { MutableInteractionSource() }
@@ -933,7 +1138,7 @@ private fun SeesawLengthStepperCapsule(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Remove,
-                contentDescription = LocalAppStrings.current.cdDecreaseLength,
+                contentDescription = decreaseDesc,
                 tint = if (canDecrease) accent else muted.copy(alpha = 0.35f),
                 modifier = Modifier.size(16.dp)
             )
@@ -943,12 +1148,17 @@ private fun SeesawLengthStepperCapsule(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = LocalAppStrings.current.pwdGenLengthUnit(length),
+                text = valueText,
                 fontSize = dimens.textSm,
                 fontWeight = LaClaveBoldWeight,
                 color = accent,
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.graphicsLayer {
+                    alpha = textAlpha
+                    translationY = textOffsetYDp * this.density
+                }
             )
         }
         Box(
@@ -970,7 +1180,7 @@ private fun SeesawLengthStepperCapsule(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
-                contentDescription = LocalAppStrings.current.cdIncreaseLength,
+                contentDescription = increaseDesc,
                 tint = if (canIncrease) accent else muted.copy(alpha = 0.35f),
                 modifier = Modifier.size(16.dp)
             )
@@ -979,37 +1189,95 @@ private fun SeesawLengthStepperCapsule(
 }
 
 /**
- * 平面圆点标尺 + 一体式微尖嘴胶囊游标 + 6 / 32 端点标识（6 .. 32）：
- * - 上半区平面胶囊轨道无内凹阴影，8 / 16 / 24 锚点绘制与圆点同宽度的圆角短竖线
- * - 下半区单条闭环路径绘制微尖嘴胶囊游标与 3 道竖向防滑纹
- * - 6 与 32 分别对齐轨道左右端点并与游标胶囊主体（不含尖嘴）垂直居中
+ * 标尺吸附决策：
+ * - 密集刻度（> 6 格，如 6..32 字符）按常规四舍五入精准对齐
+ * - 稀疏刻度（<= 6 格，如 3..6 词）在中间非对准区综合最后有效拖动方向与起手所在侧顺势吸附，避免松手回弹挂不上目标档
+ */
+internal fun resolveSliderStep(
+    fraction: Float,
+    minValue: Int,
+    maxValue: Int,
+    dragDirection: Int,
+    startValue: Int
+): Int {
+    val totalSteps = (maxValue - minValue).coerceAtLeast(1)
+    val exact = fraction.coerceIn(0f, 1f) * totalSteps
+    if (totalSteps > 6) {
+        return (minValue + exact.roundToInt()).coerceIn(minValue, maxValue)
+    }
+    val floorIdx = floor(exact).toInt().coerceIn(0, totalSteps - 1)
+    val localFrac = exact - floorIdx
+    val leftVal = minValue + floorIdx
+    val rightVal = (leftVal + 1).coerceAtMost(maxValue)
+    return when {
+        localFrac <= 0.18f -> leftVal
+        localFrac >= 0.82f -> rightVal
+        dragDirection > 0 -> if (localFrac >= 0.30f) rightVal else leftVal
+        dragDirection < 0 -> if (localFrac <= 0.70f) leftVal else rightVal
+        startValue <= leftVal -> if (localFrac >= 0.35f) rightVal else leftVal
+        startValue >= rightVal -> if (localFrac <= 0.65f) leftVal else rightVal
+        else -> if (localFrac >= 0.50f) rightVal else leftVal
+    }
+}
+
+/**
+ * 平面圆点标尺 + 连续形变双模刻度 + 实体滑行微尖嘴游标（字符长度 6..32 / 短语词数 3..6）：
+ * - 模式切换时轨道外框与实体游标把手永不消失，游标直接以 280ms 缓出曲线丝滑滑行至新刻度
+ * - 轨道内 27 圆点与 4 短竖刻度按 passphraseMorph (0f..1f) 同帧收缩/舒展融合，两端端点与顶栏共享单源轻呼吸微位移
  */
 @Composable
 private fun FlatDotsLengthSlider(
-    length: Int,
+    isPassphraseMode: Boolean,
+    displayedPassphraseMode: Boolean,
+    endpointTextAlpha: Float,
+    endpointTextOffsetYDp: Float,
+    charLength: Int,
+    wordCount: Int,
+    sliderDesc: String,
     accent: Color,
     muted: Color,
     isDark: Boolean,
     enabled: Boolean,
-    onLengthChange: (Int) -> Unit
+    onValueChange: (Int) -> Unit
 ) {
     val dimens = LocalLaClaveDimens.current
-    val sliderDesc = LocalAppStrings.current.cdLengthSlider(length)
-    val minLen = PasswordGenConfig.MIN_LENGTH
-    val maxLen = PasswordGenConfig.MAX_LENGTH
-    val totalSteps = maxLen - minLen // 26 intervals (27 positions)
-    val anchorValues = remember { setOf(8, 16, 24) }
+    val minValue = if (isPassphraseMode) PasswordGenConfig.MIN_PASSPHRASE_WORDS else PasswordGenConfig.MIN_LENGTH
+    val maxValue = if (isPassphraseMode) PasswordGenConfig.MAX_PASSPHRASE_WORDS else PasswordGenConfig.MAX_LENGTH
+    val value = if (isPassphraseMode) wordCount else charLength
+    val totalSteps = (maxValue - minValue).coerceAtLeast(1)
+    val latestOnValueChange = rememberUpdatedState(onValueChange)
+    val latestValue = rememberUpdatedState(value)
+
+    val morphEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    val passphraseMorph by animateFloatAsState(
+        targetValue = if (isPassphraseMode) 1f else 0f,
+        animationSpec = tween(durationMillis = 280, easing = morphEase),
+        label = "slider_passphrase_morph"
+    )
 
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf((length - minLen).toFloat() / totalSteps) }
-    val targetFraction = (length - minLen).toFloat() / totalSteps
-    val animatedFraction by animateFloatAsState(
-        targetValue = if (isDragging) dragFraction else targetFraction,
-        animationSpec = tween(durationMillis = if (isDragging) 0 else 140, easing = FastOutSlowInEasing),
-        label = "flat_dots_fraction"
-    )
-    val currentFraction = if (isDragging) dragFraction else animatedFraction
+    val targetFraction = ((value - minValue).toFloat() / totalSteps).coerceIn(0f, 1f)
+    var dragFraction by remember(minValue, maxValue) { mutableFloatStateOf(targetFraction) }
+    // 单一持久游标进度：模式切换时实体游标直接连续滑行到新刻度（280ms），同模式点按/松手 140ms 干脆吸附
+    val settledFraction = remember { Animatable(targetFraction) }
+    var lastSettledMode by remember { mutableStateOf(isPassphraseMode) }
+    LaunchedEffect(isPassphraseMode, targetFraction, isDragging) {
+        val modeChanged = lastSettledMode != isPassphraseMode
+        lastSettledMode = isPassphraseMode
+        if (!isDragging) {
+            settledFraction.animateTo(
+                targetValue = targetFraction,
+                animationSpec = tween(
+                    durationMillis = if (modeChanged) 280 else 140,
+                    easing = if (modeChanged) morphEase else FastOutSlowInEasing
+                )
+            )
+        } else {
+            settledFraction.snapTo(dragFraction)
+        }
+    }
+    val currentFraction = if (isDragging) dragFraction else settledFraction.value
 
     val trackBg = if (isDark) Color(0xFF1E2128) else Color(0xFFF8F9FB)
     val trackBorder = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE2E4EC)
@@ -1017,10 +1285,11 @@ private fun FlatDotsLengthSlider(
     val handleBorder = if (isDark) MaterialTheme.colorScheme.outline else Color(0xFFD6D8E2)
     val gripColor = muted.copy(alpha = if (isDark) 0.72f else 0.50f)
     val normalDotUnpassed = muted.copy(alpha = if (isDark) 0.34f else 0.28f)
+    val charAnchors = remember { setOf(8, 16, 24) }
     val thumbPath = remember { Path() }
     val shadowPath = remember { Path() }
 
-    // 游标接近最左 / 最右端点时平滑淡出对应 6 / 32 数字防遮挡重叠
+    // 游标接近最左 / 最右端点时平滑淡出对应数字防遮挡重叠
     val leftEndpointAlpha = ((currentFraction - 0.10f) / 0.08f).coerceIn(0f, 1f)
     val rightEndpointAlpha = ((0.90f - currentFraction) / 0.08f).coerceIn(0f, 1f)
 
@@ -1031,69 +1300,100 @@ private fun FlatDotsLengthSlider(
             .semantics {
                 contentDescription = sliderDesc
                 progressBarRangeInfo = ProgressBarRangeInfo(
-                    current = length.toFloat(),
-                    range = minLen.toFloat()..maxLen.toFloat(),
-                    steps = totalSteps - 1
+                    current = value.toFloat(),
+                    range = minValue.toFloat()..maxValue.toFloat(),
+                    steps = (totalSteps - 1).coerceAtLeast(0)
                 )
-                setProgress { value ->
-                    val next = value.roundToInt().coerceIn(minLen, maxLen)
-                    onLengthChange(next)
+                setProgress { raw ->
+                    val next = raw.roundToInt().coerceIn(minValue, maxValue)
+                    latestOnValueChange.value(next)
                     true
                 }
             }
             .onSizeChanged { size ->
                 if (size.width > 0) trackWidthPx = size.width.toFloat()
             }
-            .pointerInput(enabled, minLen, maxLen) {
+            .pointerInput(enabled, minValue, maxValue) {
                 if (!enabled) return@pointerInput
                 detectTapGestures { offset ->
                     val pad = 12.dp.toPx()
                     val usable = (trackWidthPx - pad * 2f).coerceAtLeast(1f)
                     val frac = ((offset.x - pad) / usable).coerceIn(0f, 1f)
-                    val next = (minLen + (frac * totalSteps).roundToInt()).coerceIn(minLen, maxLen)
-                    onLengthChange(next)
+                    val next = (minValue + (frac * totalSteps).roundToInt()).coerceIn(minValue, maxValue)
+                    latestOnValueChange.value(next)
                 }
             }
-            .pointerInput(enabled, minLen, maxLen) {
+            .pointerInput(enabled, minValue, maxValue) {
                 if (!enabled) return@pointerInput
+                var dragStartValue = latestValue.value
+                var lastDragDirection = 0
+                var dirAccumPx = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { startOffset ->
                         isDragging = true
+                        dragStartValue = latestValue.value
+                        dirAccumPx = 0f
                         val pad = 12.dp.toPx()
                         val usable = (trackWidthPx - pad * 2f).coerceAtLeast(1f)
                         dragFraction = ((startOffset.x - pad) / usable).coerceIn(0f, 1f)
-                        val next = (minLen + (dragFraction * totalSteps).roundToInt()).coerceIn(minLen, maxLen)
-                        onLengthChange(next)
+                        val pressPos = minValue + dragFraction * totalSteps
+                        lastDragDirection = when {
+                            pressPos > dragStartValue + 0.12f -> 1
+                            pressPos < dragStartValue - 0.12f -> -1
+                            else -> 0
+                        }
+                        val next = resolveSliderStep(dragFraction, minValue, maxValue, lastDragDirection, dragStartValue)
+                        latestOnValueChange.value(next)
                     },
-                    onDragEnd = { isDragging = false },
+                    onDragEnd = {
+                        val finalVal = resolveSliderStep(dragFraction, minValue, maxValue, lastDragDirection, dragStartValue)
+                        latestOnValueChange.value(finalVal)
+                        isDragging = false
+                    },
                     onDragCancel = { isDragging = false },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         val pad = 12.dp.toPx()
                         val usable = (trackWidthPx - pad * 2f).coerceAtLeast(1f)
                         dragFraction = (dragFraction + dragAmount / usable).coerceIn(0f, 1f)
-                        val next = (minLen + (dragFraction * totalSteps).roundToInt()).coerceIn(minLen, maxLen)
-                        onLengthChange(next)
+                        if (dragAmount != 0f) {
+                            dirAccumPx = if ((dirAccumPx > 0f && dragAmount > 0f) || (dirAccumPx < 0f && dragAmount < 0f)) {
+                                dirAccumPx + dragAmount
+                            } else {
+                                dragAmount
+                            }
+                            if (abs(dirAccumPx) >= 3.dp.toPx()) {
+                                lastDragDirection = if (dirAccumPx > 0f) 1 else -1
+                            }
+                        }
+                        val next = resolveSliderStep(dragFraction, minValue, maxValue, lastDragDirection, dragStartValue)
+                        latestOnValueChange.value(next)
                     }
                 )
             }
     ) {
-        // 6 与 32 标识：以 24.dp 固定宽盒子居中（几何中心恒定为 12.dp / width-12.dp），严格对齐首尾圆点并与游标胶囊主体垂直居中
+        // 左右端点标识：与顶栏/胶囊共享单源轻呼吸微位移，并随游标贴边平滑避让
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(top = 24.dp)
                 .width(24.dp)
-                .height(19.5.dp),
+                .height(19.5.dp)
+                .graphicsLayer { alpha = leftEndpointAlpha },
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = minLen.toString(),
+                text = if (displayedPassphraseMode) PasswordGenConfig.MIN_PASSPHRASE_WORDS.toString() else PasswordGenConfig.MIN_LENGTH.toString(),
                 fontSize = dimens.textXs,
                 fontWeight = FontWeight.Medium,
-                color = muted.copy(alpha = 0.72f * leftEndpointAlpha),
+                color = muted.copy(alpha = 0.72f),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.graphicsLayer {
+                    alpha = endpointTextAlpha
+                    translationY = endpointTextOffsetYDp * this.density
+                }
             )
         }
         Box(
@@ -1101,16 +1401,22 @@ private fun FlatDotsLengthSlider(
                 .align(Alignment.TopEnd)
                 .padding(top = 24.dp)
                 .width(24.dp)
-                .height(19.5.dp),
+                .height(19.5.dp)
+                .graphicsLayer { alpha = rightEndpointAlpha },
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = maxLen.toString(),
+                text = if (displayedPassphraseMode) PasswordGenConfig.MAX_PASSPHRASE_WORDS.toString() else PasswordGenConfig.MAX_LENGTH.toString(),
                 fontSize = dimens.textXs,
                 fontWeight = FontWeight.Medium,
-                color = muted.copy(alpha = 0.72f * rightEndpointAlpha),
+                color = muted.copy(alpha = 0.72f),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.graphicsLayer {
+                    alpha = endpointTextAlpha
+                    translationY = endpointTextOffsetYDp * this.density
+                }
             )
         }
 
@@ -1123,7 +1429,7 @@ private fun FlatDotsLengthSlider(
             val trackRadius = CornerRadius(trackH / 2f, trackH / 2f)
             val needleX = padX + usableW * currentFraction
 
-            // 1. 干净平面胶囊刻度条（无内凹阴影）
+            // 1. 干净平面胶囊刻度条（实体常驻不动）
             drawRoundRect(
                 color = trackBg,
                 topLeft = Offset(0.5.dp.toPx(), trackTopY),
@@ -1138,42 +1444,75 @@ private fun FlatDotsLengthSlider(
                 style = Stroke(width = 1.dp.toPx())
             )
 
-            // 2. 27 个刻度：普通为圆点，8 / 16 / 24 为与圆点同宽度的两端圆角短竖刻度线
+            // 2. 双模轨道刻度连续形变融合（圆点收缩淡出 <-> 短竖舒展淡入）
             val dotRadius = 1.8.dp.toPx()
             val tickStrokeW = dotRadius * 2f
-            val tickHalfBody = 2.0.dp.toPx() // 加上两端半圆帽后总高度约 7.6dp
+            val tickHalfBody = 2.0.dp.toPx()
             val anchorUnpassed = accent.copy(alpha = if (isDark) 0.52f else 0.45f)
-            for (step in 0..totalSteps) {
-                val value = minLen + step
-                val x = padX + usableW * (step.toFloat() / totalSteps)
-                val isAnchor = value in anchorValues
-                val isSelected = value == length
-                val passed = x <= needleX + 0.5f
-                val itemColor = when {
-                    isSelected -> accent
-                    isAnchor && passed -> accent
-                    isAnchor -> anchorUnpassed
-                    passed -> accent.copy(alpha = 0.60f)
-                    else -> normalDotUnpassed
+
+            val charLayer = (1f - passphraseMorph).coerceIn(0f, 1f)
+            if (charLayer > 0.008f) {
+                val charSteps = PasswordGenConfig.MAX_LENGTH - PasswordGenConfig.MIN_LENGTH
+                val scaledRadius = dotRadius * (0.35f + 0.65f * charLayer)
+                val scaledTickHalf = tickHalfBody * charLayer
+                for (step in 0..charSteps) {
+                    val stepVal = PasswordGenConfig.MIN_LENGTH + step
+                    val x = padX + usableW * (step.toFloat() / charSteps)
+                    val isAnchor = stepVal in charAnchors
+                    val isSelected = !isPassphraseMode && stepVal == charLength
+                    val passed = x <= needleX + 0.5f
+                    val baseColor = when {
+                        isSelected -> accent
+                        isAnchor && passed -> accent
+                        isAnchor -> anchorUnpassed
+                        passed -> accent.copy(alpha = 0.60f)
+                        else -> normalDotUnpassed
+                    }
+                    val col = baseColor.copy(alpha = baseColor.alpha * charLayer)
+                    if (isAnchor) {
+                        drawLine(
+                            color = col,
+                            start = Offset(x, trackCenterY - scaledTickHalf),
+                            end = Offset(x, trackCenterY + scaledTickHalf),
+                            strokeWidth = tickStrokeW * (0.5f + 0.5f * charLayer),
+                            cap = StrokeCap.Round
+                        )
+                    } else {
+                        drawCircle(
+                            color = col,
+                            radius = scaledRadius,
+                            center = Offset(x, trackCenterY)
+                        )
+                    }
                 }
-                if (isAnchor) {
+            }
+
+            val wordLayer = passphraseMorph.coerceIn(0f, 1f)
+            if (wordLayer > 0.008f) {
+                val wordSteps = PasswordGenConfig.MAX_PASSPHRASE_WORDS - PasswordGenConfig.MIN_PASSPHRASE_WORDS
+                val scaledTickHalf = tickHalfBody * (0.25f + 0.75f * wordLayer)
+                for (step in 0..wordSteps) {
+                    val stepVal = PasswordGenConfig.MIN_PASSPHRASE_WORDS + step
+                    val x = padX + usableW * (step.toFloat() / wordSteps)
+                    val isSelected = isPassphraseMode && stepVal == wordCount
+                    val passed = x <= needleX + 0.5f
+                    val baseColor = when {
+                        isSelected -> accent
+                        passed -> accent
+                        else -> anchorUnpassed
+                    }
+                    val col = baseColor.copy(alpha = baseColor.alpha * wordLayer)
                     drawLine(
-                        color = itemColor,
-                        start = Offset(x, trackCenterY - tickHalfBody),
-                        end = Offset(x, trackCenterY + tickHalfBody),
-                        strokeWidth = tickStrokeW,
+                        color = col,
+                        start = Offset(x, trackCenterY - scaledTickHalf),
+                        end = Offset(x, trackCenterY + scaledTickHalf),
+                        strokeWidth = tickStrokeW * (0.5f + 0.5f * wordLayer),
                         cap = StrokeCap.Round
-                    )
-                } else {
-                    drawCircle(
-                        color = itemColor,
-                        radius = dotRadius,
-                        center = Offset(x, trackCenterY)
                     )
                 }
             }
 
-            // 3. 一体式微尖嘴胶囊游标（单条闭环平滑路径）
+            // 3. 实体微尖嘴胶囊游标（全程常驻，模式切换时平滑连续滑行至新刻度）
             val bodyTop = 24.dp.toPx()
             val bodyH = 19.5.dp.toPx()
             val bodyBottom = bodyTop + bodyH

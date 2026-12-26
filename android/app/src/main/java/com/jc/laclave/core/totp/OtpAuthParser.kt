@@ -27,7 +27,7 @@ data class GoogleMigrationBatch(
 object OtpAuthParser {
 
     /**
-     * 解析 otpauth://totp/...、otpauth://steam/... 及 steam://... URI；
+     * 解析 otpauth://totp/...、otpauth://hotp/...、otpauth://steam/... 及 steam://... URI；
      * [requireValidSecret]=false 仅用于占位链接身份反解
      */
     fun parseOtpAuthUri(raw: String, requireValidSecret: Boolean = true): TotpConfig? {
@@ -59,10 +59,12 @@ object OtpAuthParser {
         val uri = runCatching { URI(sanitizedUri) }.getOrNull() ?: return null
         if (!uri.scheme.equals("otpauth", ignoreCase = true)) return null
         val isSteamHost = uri.host.equals("steam", ignoreCase = true)
-        if (!uri.host.equals("totp", ignoreCase = true) && !isSteamHost) return null
+        val isHotpHost = uri.host.equals("hotp", ignoreCase = true)
+        if (!uri.host.equals("totp", ignoreCase = true) && !isHotpHost && !isSteamHost) return null
 
         val params = parseQueryParams(uri.rawQuery)
-        val isSteam = isSteamHost || params["encoder"].equals("steam", ignoreCase = true)
+        val isSteam = isSteamHost || (!isHotpHost && params["encoder"].equals("steam", ignoreCase = true))
+        val isHotp = isHotpHost
         val rawSecret = params["secret"]
         val normalizedSecret = if (rawSecret != null) Base32Codec.normalize(rawSecret) else ""
         if (requireValidSecret && !Base32Codec.isValid(normalizedSecret)) return null
@@ -97,16 +99,29 @@ object OtpAuthParser {
             }
         }
 
-        val period = if (isSteam) {
-            30
-        } else {
-            when (val rawPeriod = params["period"]) {
+        val period = when {
+            isHotp -> 0
+            isSteam -> 30
+            else -> when (val rawPeriod = params["period"]) {
                 null -> 30
                 else -> {
                     val parsed = rawPeriod.toIntOrNull() ?: return null
                     if (parsed <= 0) 30 else parsed
                 }
             }
+        }
+
+        val counter = if (isHotp) {
+            when (val rawCounter = params["counter"]) {
+                null -> 0L
+                else -> {
+                    val parsed = rawCounter.toLongOrNull() ?: return null
+                    if (parsed < 0L) return null
+                    parsed
+                }
+            }
+        } else {
+            0L
         }
 
         val rawPath = uri.rawPath.orEmpty().removePrefix("/")
@@ -138,7 +153,9 @@ object OtpAuthParser {
             algorithm = algorithm,
             digits = digits,
             period = period,
-            isSteam = isSteam
+            isSteam = isSteam,
+            isHotp = isHotp,
+            counter = counter
         )
     }
 
@@ -152,9 +169,11 @@ object OtpAuthParser {
             cleanIssuer.isNotEmpty() -> encodePathSegment(cleanIssuer)
             cleanAccount.isNotEmpty() -> encodePathSegment(cleanAccount)
             config.isSteam -> "Steam"
+            config.isHotp -> "HOTP"
             else -> "TOTP"
         }
-        val sb = StringBuilder("otpauth://totp/")
+        val schemeHost = if (config.isHotp) "otpauth://hotp/" else "otpauth://totp/"
+        val sb = StringBuilder(schemeHost)
         sb.append(label)
         sb.append("?secret=").append(encodeQueryValue(cleanSecret))
         if (cleanIssuer.isNotEmpty()) {
@@ -162,12 +181,16 @@ object OtpAuthParser {
         }
         val effectiveAlgo = if (config.isSteam) TotpAlgorithm.SHA1 else config.algorithm
         val effectiveDigits = if (config.isSteam) TotpGenerator.STEAM_DIGITS else config.digits
-        val effectivePeriod = if (config.isSteam) 30 else config.period
         sb.append("&algorithm=").append(effectiveAlgo.uriName)
         sb.append("&digits=").append(effectiveDigits)
-        sb.append("&period=").append(effectivePeriod)
-        if (config.isSteam) {
-            sb.append("&encoder=steam")
+        if (config.isHotp) {
+            sb.append("&counter=").append(config.counter.coerceAtLeast(0L))
+        } else {
+            val effectivePeriod = if (config.isSteam) 30 else config.period
+            sb.append("&period=").append(effectivePeriod)
+            if (config.isSteam) {
+                sb.append("&encoder=steam")
+            }
         }
         return sb.toString()
     }
@@ -299,7 +322,9 @@ object OtpAuthParser {
         var algorithm = TotpAlgorithm.SHA1
         var digits = 6
         var isHotp = false
+        var unsupportedType = false
         var unsupportedAlgo = false
+        var counter = 0L
 
         var offset = 0
         while (offset < bytes.size) {
@@ -329,8 +354,9 @@ object OtpAuthParser {
                         6 -> when (value.toInt()) {
                             1 -> isHotp = true
                             0, 2 -> isHotp = false
-                            else -> isHotp = true
+                            else -> unsupportedType = true
                         }
+                        7 -> counter = value
                     }
                 }
                 1 -> {
@@ -358,7 +384,7 @@ object OtpAuthParser {
             }
         }
 
-        if (isHotp || unsupportedAlgo) {
+        if (unsupportedType || unsupportedAlgo || (isHotp && counter < 0L)) {
             secretBytes?.fill(0)
             return null
         }
@@ -383,7 +409,9 @@ object OtpAuthParser {
             account = resolvedAccount,
             algorithm = algorithm,
             digits = digits,
-            period = 30
+            period = if (isHotp) 0 else 30,
+            isHotp = isHotp,
+            counter = if (isHotp) counter else 0L
         )
     }
 

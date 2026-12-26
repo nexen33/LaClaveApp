@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="credential_provider_subtitle">自动填充和通行密钥</string>
+</resources>

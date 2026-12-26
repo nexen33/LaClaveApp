@@ -32,6 +32,7 @@ class LaClaveApp : Application() {
             vaultDao = database.vaultDao(),
             uriDao = database.vaultEntryUriDao(),
             importedTotpDao = database.importedTotpDao(),
+            passkeyDao = database.passkeyCredentialDao(),
             runInTransaction = { block -> database.withTransaction(block) }
         )
     }

@@ -1,5 +1,6 @@
 package com.jc.laclave.ui.vault
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,6 +77,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -105,16 +108,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
 import com.jc.laclave.core.autofill.VaultMatcher
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.passkey.PasskeyCredentialDto
 import com.jc.laclave.data.vault.VibrantColors
 import com.jc.laclave.ui.components.ColorPaletteGrid
+import com.jc.laclave.ui.components.HotpBadgeIcon
 import com.jc.laclave.ui.components.LaClaveInputBox
 import com.jc.laclave.ui.components.LaClaveModalContainer
+import com.jc.laclave.ui.components.PasskeyBadgeIcon
 import com.jc.laclave.ui.components.TotpBadgeIcon
 import com.jc.laclave.ui.components.jellyClickable
 import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.i18n.VaultLayoutPolicy
+import com.jc.laclave.ui.theme.ExemptLargeOnlyFontScale
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalFontSizeMode
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
@@ -123,10 +131,18 @@ import com.jc.laclave.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private data class VaultListFilterKey(
+    val sortMode: String,
+    val filterAutofill: Boolean,
+    val filterTotp: Boolean,
+    val filterPasskey: Boolean
+)
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VaultCategoryScreen(
     notes: List<PassNoteDto>,
+    passkeys: List<PasskeyCredentialDto> = emptyList(),
     isDark: Boolean,
     selectedCategory: String?,
     expandedCardIds: Set<Long>,
@@ -433,8 +449,39 @@ fun VaultCategoryScreen(
                     val catNotes = remember(notes, currentCat) {
                         notes.filter { it.category == currentCat }
                     }
+                    val passkeyEntryIds = remember(passkeys) {
+                        passkeys.mapNotNull { it.entryId }.toHashSet()
+                    }
+                    val showPasskeyFilter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+                        passkeys.isNotEmpty()
                     var filterAutofill by remember(currentCat) { mutableStateOf(false) }
                     var filterTotp by remember(currentCat) { mutableStateOf(false) }
+                    var filterPasskey by remember(currentCat) { mutableStateOf(false) }
+                    LaunchedEffect(showPasskeyFilter) {
+                        if (!showPasskeyFilter) filterPasskey = false
+                    }
+                    var editHintNonce by remember(currentCat) { mutableIntStateOf(1) }
+                    var editHintVisible by remember(currentCat) { mutableStateOf(false) }
+                    LaunchedEffect(currentCat, editHintNonce, catNotes.isNotEmpty()) {
+                        if (catNotes.isEmpty() || editHintNonce <= 0) {
+                            editHintVisible = false
+                            return@LaunchedEffect
+                        }
+                        if (editHintNonce == 1) {
+                            delay(180L)
+                        }
+                        editHintVisible = true
+                        delay(4000L)
+                        editHintVisible = false
+                    }
+                    val editHintAlpha by animateFloatAsState(
+                        targetValue = if (editHintVisible && catNotes.isNotEmpty()) 1f else 0f,
+                        animationSpec = tween(
+                            durationMillis = if (editHintVisible) 240 else 280,
+                            easing = FastOutSlowInEasing
+                        ),
+                        label = "vault_hold_edit_hint_alpha"
+                    )
                     var showSortMenu by remember(currentCat) { mutableStateOf(false) }
                     var renderSortMenu by remember(currentCat) { mutableStateOf(false) }
                     LaunchedEffect(showSortMenu) {
@@ -446,24 +493,40 @@ fun VaultCategoryScreen(
                         }
                     }
 
-                    val displayedNotes = remember(catNotes, vaultSortMode, filterAutofill, filterTotp) {
-                        val filtered = catNotes.filter { note ->
-                            (!filterAutofill || note.uris.isNotEmpty()) &&
-                                (!filterTotp || !note.totpUri.isNullOrBlank())
-                        }
-                        when (vaultSortMode) {
-                            "created_desc" -> filtered.sortedByDescending { it.id }
-                            "title_az" -> filtered.sortedWith { a, b ->
-                                val cmp = VaultMatcher.compareIssuerAtoZPinyin(a.title, b.title)
-                                if (cmp != 0) cmp else a.id.compareTo(b.id)
-                            }
-                            else -> filtered.sortedBy { it.id }
-                        }
-                    }
-
                     val popupBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White
                     val primaryText = if (isDark) MaterialTheme.colorScheme.onSurface else Color.Black
-                    val listTransitionKey = Triple(vaultSortMode, filterAutofill, filterTotp)
+                    val listTransitionKey = VaultListFilterKey(
+                        sortMode = vaultSortMode,
+                        filterAutofill = filterAutofill,
+                        filterTotp = filterTotp,
+                        filterPasskey = showPasskeyFilter && filterPasskey
+                    )
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // 顶部轻提示：垂直居中于顶部滑块下沿（-10dp）与「返回归档」文本上沿（+24dp）正中（+7dp）
+                        if (editHintAlpha > 0.01f) {
+                            ExemptLargeOnlyFontScale {
+                                val hintDimens = LocalLaClaveDimens.current
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(20.dp)
+                                        .offset(y = (-3).dp)
+                                        .graphicsLayer { alpha = editHintAlpha }
+                                        .zIndex(1f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = s.vaultHoldCardToEditHint,
+                                        fontSize = hintDimens.textXs,
+                                        fontWeight = FontWeight.Normal,
+                                        color = mutedColor.copy(alpha = 0.65f),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
 
                     Column(
                         modifier = Modifier
@@ -525,6 +588,19 @@ fun VaultCategoryScreen(
                                         filterTotp = !filterTotp
                                     }
                                 )
+                                if (showPasskeyFilter) {
+                                    VaultQuickFilterToggle(
+                                        icon = PasskeyBadgeIcon,
+                                        contentDescription = s.cdFilterPasskey,
+                                        checked = filterPasskey,
+                                        accentColor = catColor,
+                                        isDark = isDark,
+                                        onToggle = {
+                                            showSortMenu = false
+                                            filterPasskey = !filterPasskey
+                                        }
+                                    )
+                                }
 
                                 Box {
                                     Box(
@@ -649,13 +725,13 @@ fun VaultCategoryScreen(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             label = "vault_category_reload"
                         ) { activeStateKey ->
-                            val filteredForKey = remember(catNotes, activeStateKey) {
-                                val (sortM, fAuto, fTotp) = activeStateKey
+                            val filteredForKey = remember(catNotes, passkeyEntryIds, activeStateKey) {
                                 val filtered = catNotes.filter { note ->
-                                    (!fAuto || note.uris.isNotEmpty()) &&
-                                        (!fTotp || !note.totpUri.isNullOrBlank())
+                                    (!activeStateKey.filterAutofill || note.uris.isNotEmpty()) &&
+                                        (!activeStateKey.filterTotp || !note.totpUri.isNullOrBlank()) &&
+                                        (!activeStateKey.filterPasskey || note.id in passkeyEntryIds)
                                 }
-                                when (sortM) {
+                                when (activeStateKey.sortMode) {
                                     "created_desc" -> filtered.sortedByDescending { it.id }
                                     "title_az" -> filtered.sortedWith { a, b ->
                                         val cmp = VaultMatcher.compareIssuerAtoZPinyin(a.title, b.title)
@@ -687,6 +763,7 @@ fun VaultCategoryScreen(
                                                 .jellyClickable {
                                                     filterAutofill = false
                                                     filterTotp = false
+                                                    filterPasskey = false
                                                 }
                                                 .padding(horizontal = 16.dp, vertical = 9.dp)
                                         ) {
@@ -760,7 +837,7 @@ fun VaultCategoryScreen(
                                                     .combinedClickable(
                                                         interactionSource = cardInteraction,
                                                         indication = null,
-                                                        onClick = {},
+                                                        onClick = { editHintNonce++ },
                                                         onLongClick = {
                                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                             onLongPressEditNote(note.id)
@@ -800,9 +877,18 @@ fun VaultCategoryScreen(
                                                             )
                                                         }
                                                         if (!note.totpUri.isNullOrBlank()) {
+                                                            val isHotpNote = note.totpUri.startsWith("otpauth://hotp/", ignoreCase = true)
                                                             Icon(
-                                                                imageVector = TotpBadgeIcon,
+                                                                imageVector = if (isHotpNote) HotpBadgeIcon else TotpBadgeIcon,
                                                                 contentDescription = s.cdTotpConfigured,
+                                                                tint = noteColor.copy(alpha = 0.85f),
+                                                                modifier = Modifier.size(15.dp)
+                                                            )
+                                                        }
+                                                        if (note.id in passkeyEntryIds) {
+                                                            Icon(
+                                                                imageVector = PasskeyBadgeIcon,
+                                                                contentDescription = s.cdPasskeyConfigured,
                                                                 tint = noteColor.copy(alpha = 0.85f),
                                                                 modifier = Modifier.size(15.dp)
                                                             )
@@ -931,6 +1017,7 @@ fun VaultCategoryScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

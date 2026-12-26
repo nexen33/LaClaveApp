@@ -69,7 +69,8 @@ data class VaultEntryUriEntity(
 )
 
 /**
- * M9+ CredentialProviderService (Passkeys) 预留表（M8 仅占位，不实现通行密钥逻辑）
+ * CredentialProviderService (Passkeys) 凭证表：
+ * - 除主键 credentialId 与盲索引 rpIdHash 外，全部元数据及 PKCS#8 私钥均列级 AES-256-GCM 独立 IV 加密
  */
 @Entity(
     tableName = "passkey_credentials",
@@ -81,7 +82,7 @@ data class VaultEntryUriEntity(
             onDelete = ForeignKey.SET_NULL
         )
     ],
-    indices = [Index(value = ["entryId"]), Index(value = ["rpId"])]
+    indices = [Index(value = ["entryId"]), Index(value = ["rpIdHash"])]
 )
 data class PasskeyCredentialEntity(
     @PrimaryKey
@@ -94,7 +95,11 @@ data class PasskeyCredentialEntity(
     val userDisplayName: String,
     val privateKeyEnc: String,
     val signCount: Long = 0L,
-    val createdAt: Long = 0L
+    val createdAt: Long = 0L,
+    val rpIdHash: String = "",
+    val originEnc: String? = null,
+    val lastUsedAt: Long = 0L,
+    val algorithm: Int = -7
 )
 
 /**

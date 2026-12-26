@@ -8,19 +8,19 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
 ![Room](https://img.shields.io/badge/Database-Room%20SQLite-4CAF50)
-![License](https://img.shields.io/badge/License-CC%20BY--NC%204.0-red)
+![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-red)
 ![Network](https://img.shields.io/badge/Network-0%20Internet%20Permission-success)
-![Version](https://img.shields.io/badge/Version-v1.3.0-blue)
+![Version](https://img.shields.io/badge/Version-v1.3.5-blue)
 
 > *"Salted. Hashed. Locked."*
 
 <p align="center">
-  <a href="https://nexen33.github.io/LaClaveApp/"><img src="https://img.shields.io/badge/点击进入-项目主页-365A60?style=for-the-badge&logo=googlechrome&logoColor=white" height="26" alt="项目主页" /></a>&nbsp;&nbsp;<a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.3.0/La.Clave_v1.3.0_release.apk"><img src="https://img.shields.io/badge/点击下载-La_Clave_最新安装包-69969C?style=for-the-badge&logo=android&logoColor=white" height="26" alt="下载安装包" /></a>
+  <a href="https://nexen33.github.io/LaClaveApp/"><img src="https://img.shields.io/badge/点击进入-项目主页-365A60?style=for-the-badge&logo=googlechrome&logoColor=white" height="26" alt="项目主页" /></a>&nbsp;&nbsp;<a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.3.5/La.Clave_v1.3.5_release.apk"><img src="https://img.shields.io/badge/点击下载-La_Clave_最新安装包-69969C?style=for-the-badge&logo=android&logoColor=white" height="26" alt="下载安装包" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.3.0/La.Clave_v1.3.0_release.apk">
-    <img src="https://github.com/user-attachments/assets/96cf4e8c-c74a-4314-b18e-6702083ae517" width="100%" alt="La Clave v1.3.0" />
+  <a href="https://github.com/nexen33/LaClaveApp/releases/download/v1.3.5/La.Clave_v1.3.5_release.apk">
+    <img src="https://github.com/user-attachments/assets/419fd33b-6614-4d4b-bb37-9dd13e337ffb" width="100%" alt="La Clave v1.3.5" />
   </a>
 </p>
 
@@ -34,7 +34,7 @@
 
 **没有云端同步，没有后台偷跑请求。你的数据，永远只有你能看见。**
 
-从 v1.2.0 开始，整个 App 已经彻底摆脱 WebView，用 **Kotlin + Jetpack Compose** 从头重写成纯原生应用。截止到最新的 **v1.3.0** ，我们陆续引入了系统级原生自动填充、纯离线 TOTP 两步验证、第三方密码本离线导入与开放格式导出、自定义随机密码生成器、仓库分类排序筛选、中/英/德三语支持，并进行了深色模式优化、全局动效适配，把功能完整性和日常顺手度再往前推了一步。
+从 v1.2.0 开始，整个 App 已经彻底摆脱 WebView，用 **Kotlin + Jetpack Compose** 从头重写成纯原生应用。截止到最新的 **v1.3.5**，我们已经陆续补齐了系统级原生自动填充、Android 14+ 纯离线通行密钥（Passkey）、纯离线 TOTP / HOTP / Steam 两步验证（支持多账号共享绑定）、第三方密码本离线导入与开放格式导出、自定义随机密码与短语生成、自定义前后台自动锁定、仓库分类排序筛选、中/英/德三语支持，并进行了深色模式优化与全局动效打磨，把功能完整性和日常顺手度再往前推了一步。
 
 ---
 
@@ -44,35 +44,41 @@
 * **0 联网权限**：系统清单里彻底砍掉了 `android.permission.INTERNET`，所有字体、图标与离线词典资源全量本地打包，代码底层完全不具备任何联网能力。
 * **硬件级信封加密 + Room 列级加密**：账号、密码、备注、自动填充关联与 TOTP 密钥全部按列独立用 **AES-256-GCM** 加密后存进本地 Room 数据库，主密钥由底层硬件安全模块（Android Keystore / StrongBox）严密包裹，退出应用即刻同步清零内存密钥。
 * **抗暴力破解**：访问 PIN 码走 600,000 轮 PBKDF2-HMAC-SHA256 离散加盐哈希，配合恒定时间比对与防调表锁定状态机，防住离线彩虹表和时序侧信道探测。
-* **专属 `.laclave` 加密备份升级**：支持按需勾选是否携带「自动填充」与「全部 TOTP / 仅绑定账号的 TOTP」，写盘前会在内存里先执行双密文自解密闭环自检防止手滑写坏，并 100% 兼容老版本 `.laclave` 与历史 `.txt` 备份。
+* **专属 `.laclave` 加密备份升级**：支持按需勾选是否携带「自动填充」、「通行密钥」与「全部 TOTP / 仅绑定账号的 TOTP」，写盘前会在内存里先执行双密文自解密闭环自检防止手滑写坏，并 100% 兼容老版本 `.laclave` 与历史 `.txt` 备份。
 
 ### 👁️ 2. 各种防窥探措施
-* **智能生命周期防护**：常规场景 40 秒无操作自动锁定（新建密码时自动延长至 60 秒），锁屏后 10 秒无操作自动退出 App；应用退到后台超过 8 秒即刻重新锁定，严防离开手机时信息泄露。
+* **可自定义的智能自动锁定**：支持在设置页自由调节前台无操作自动锁定时间（默认 40 秒，支持 10~180 秒；新建密码时至少保留 60 秒防止输到一半被锁）以及退后台自动锁定时间（默认 8 秒，支持 5~60 秒），两者互相独立、即调即生效；前台锁定后 10 秒无操作自动退出 App。
 * **可选开屏乱序 PIN 键盘**：解锁 App 时，PIN 码键盘按键位置可完全随机重排，防止旁人偷窥手指点击轨迹。默认开启。
 * **精准防截屏保护（FLAG_SECURE）**：PIN 码板与生物识别弹窗无条件禁止截屏；其余场景精准按「密码小眼睛展开 / 明文密钥输入框非空」动态触发防截屏，同时独立守护后台多任务缩略图防泄露。
-* **三级剪贴板自动清除**：密码与附加信息复制时自动打上 Android 13+ 系统级敏感标记（防输入法窃取）；账号与 TOTP 验证码保留明文气泡方便核对；通过「前台定时 + 后台唤醒清理 + 窗口获焦补偿」三级纯原生机制自动擦除（密码 60 秒，TOTP 按当前周期剩余秒数精准到期清空）。
-* **可选密码复制权限**：在搜索结果和卡片中，支持明文状态下一键快速复制，亦可在设置中随时按需关闭。
+* **三级剪贴板自动清除**：密码与附加信息复制时自动打上 Android 13+ 系统级敏感标记（防输入法窃取）；账号与 TOTP 验证码保留明文气泡方便核对；通过「前台定时 + 后台唤醒清理 + 窗口获焦补偿」三级纯原生机制自动擦除（密码与 HOTP 60 秒，TOTP 按当前周期剩余秒数精准到期清空）。
+* **可选密码复制权限 + 生成后临时快捷复制**：在搜索结果和卡片中，支持明文状态下一键快速复制，亦可在设置中随时按需关闭。即使关闭后，在编辑账号页刚生成随机密码或短语时，仍会提供一个临时一键复制按钮方便当场粘贴并前往注册使用。
 
-### 🔐 3. 纯离线 TOTP 两步验证
-* **零网络算码与离线扫码**：纯 Kotlin 实现 RFC 6238 TOTP（SHA1/256/512、6/8 位、自定义周期）与 **Steam Guard 5 位动态码**，算码完毕立即擦除内存密钥；内置基于 `CameraX + ZXing-CPP` 的纯离线二维码扫描器，无 GMS 依赖、无任何联网遥测。
-* **首页快捷展开与账号无缝绑定**：既可以直接把验证码绑定到对应账号卡片下展示，也能在设置中开启「搜索页快捷展开按钮」，在首页一键展开极简 TOTP 列表，点按即复制、长按拖拽排序（排序以单向 SHA-256 哈希保存，不落盘明文密钥）。
-* **12 类主流 2FA 迁移互通**：支持导入 12 类主流验证器与密码管理器的导出文件（含多批次扫码与部分加密备份直解），支持加密（`.laclave-otp`）与通用明文（`.txt`）双模式导出，并提供集中管理弹窗（详见下方兼容性表）。
+### 🔐 3. 纯离线两步验证（TOTP / HOTP / Steam）
+* **零网络算码与离线扫码**：纯 Kotlin 实现 RFC 6238 TOTP（SHA1/256/512、6/8 位、自定义周期）、**RFC 4226 HOTP 计次验证码**与 **Steam Guard 5 位动态码**，算码完毕立即擦除内存密钥；内置基于 `CameraX + ZXing-CPP` 的纯离线二维码扫描器，无 GMS 依赖、无任何联网遥测。
+* **多账号共享绑定与首页快捷展开**：同一个验证器可以同时绑定到多个不同账号并显示绑定数量，HOTP 点击刷新会在所有关联账号间同步递增；既可以直接把验证码绑定到对应账号卡片下展示，也能在设置中开启「搜索页快捷展开按钮」，在首页一键展开极简 TOTP/HOTP 列表，点按即复制、长按拖拽排序（排序以单向 SHA-256 哈希保存，不落盘明文密钥）。
+* **13 类主流 2FA 迁移互通**：支持导入 13 类主流验证器与密码管理器的导出文件（新增 **Stratum**，含多批次扫码与部分加密备份直解），支持加密（`.laclave-otp`）与通用明文（`.txt`）双模式导出，并提供集中管理弹窗（详见下方兼容性表）。
 
 ### ⚡ 4. 系统原生自动填充 Autofill（支持 TOTP 联动）
 * **无感一键填充与内联提示**：接入 Android 原生 `AutofillService`，支持 Android 11+ 输入法键盘栏内联提示（视输入法功能提供情况而定）及下拉浮窗填充；通过生物识别或 PIN 验证后即可自动填入账号密码。
-* **填充伴随复制与 2FA 专页直填**：填充绑定了 TOTP 的账号时，可按需开启自动计算并复制当前验证码；进入独立两步验证页面时支持单框、6/8 格及 Steam 5 格拆分框直填，同时内置防误杀墙拦截短信验证码与信用卡 CVV。
+* **填充伴随复制与 2FA 专页直填**：填充绑定了 TOTP / HOTP 的账号时，可按需开启自动计算并复制当前验证码；进入独立两步验证页面时支持单框、6/8 格及 Steam 5 格拆分框直填，同时内置防误杀墙拦截短信验证码与信用卡 CVV。
 * **应用与网页精细绑定**：支持在编辑抽屉中为每条记录绑定已安装 App 或网页域名；未绑定时按标题智能匹配推荐，手选一次后还支持自动记忆关联。
 * **登录自动保存与低侵入边界**：支持登录/注册保存提示与站点掩码手动补录；锁定态绝不读取密文、绝不暴露已绑定站点；支持开启「仅在已关联项显示填充」和关闭「登录时提示保存/更新密码」以达到最佳静默模式，设置页内置通俗版使用引导。
 
-### 🚀 5. 便捷搜索、第三方导入导出与强密码生成
-* **6 级智能分词检索与仓库排序筛选**：搜索框支持前缀直出、字母优先、多词乱序与粘连词拆分匹配，按屏幕高度自动裁决展示条数；仓库分类内页支持按自动填充 / TOTP 条件筛选，以及旧到新 / 新到旧 / 字母拼音 A-Z 三态排序。
-* **13 类第三方密码本离线导入**：纯离线解析 13 类主流浏览器与密码管理器的导出文件，支持自动识别来源、导入前脱敏预演与非破坏性合并（绝不静默覆盖老密码，详见下方兼容性表）。
+### 🔑 5. 纯离线系统通行密钥 Passkey（Android 14+）
+* **原生系统级无密码登录**：基于 Android 14+ 系统原生 `CredentialProviderService` 实现（零联网、零 GMS 依赖），纯 Kotlin 实现 WebAuthn L3 / CTAP2 CBOR 与 `ES256 / Ed25519 / RS256` 多算法自动协商签名；离线内置主流浏览器签名白名单与原生 App 签名校验，支持在浏览器、原生 App 创建和登录通行密钥，以及配合电脑端扫码完成跨设备验证。
+* **与自动填充合一，零多余入口**：设置页在 Android 14+ 上直接整合为「自动填充与通行密钥」，一个总开关与系统真实状态保持 100% 同步，并内置「自动填充 / 通行密钥」双切页使用引导；Android 13 及以下机型自动隐藏相关界面，保持清爽。
+* **灵活绑定账号，独立保存也能用**：通过 `HKDF-SHA256` 盲索引在锁定态保持零站点泄露；创建通行密钥时会自动推荐匹配密码本里已有账号进行关联，也可以独立保存不绑账号，同样可以正常登录；后续打开对应账号编辑抽屉时，还能直接把已推荐或曾解绑的通行密钥一键重新关联回来。
+* **集中管理与安全换机**：支持在编辑抽屉和设置页「已有通行密钥管理」中随时查看详情、解绑、防误删倒计时删除或一键清空；换机时可直接通过 `.laclave` 加密备份一并带走，也支持从 Bitwarden / KeePass / FIDO CXF 离线导入迁移，而明文开放格式导出绝不会导出通行密钥私钥。
+
+### 🚀 6. 便捷搜索、第三方导入导出与强密码 / 短语生成
+* **6 级智能分词检索与仓库排序筛选**：搜索框支持前缀直出、字母优先、多词乱序与粘连词拆分匹配，按屏幕高度自动裁决展示条数；仓库分类内页支持按自动填充 / TOTP / 通行密钥条件筛选，以及旧到新 / 新到旧 / 字母拼音 A-Z 三态排序，长按卡片即可进入编辑抽屉。
+* **14 类第三方密码本离线导入**：纯离线解析 14 类主流浏览器、密码管理器与 FIDO CXF 的导出文件（支持同步迁移通行密钥），提供自动识别来源、导入前脱敏预演与非破坏性合并（绝不静默覆盖老密码，详见下方兼容性表）。
 * **开放格式导出（零厂商锁定）**：支持导出为标准 JSON（推荐，完整保留分类/多网址/TOTP）或通用 CSV，强制经过明文警示、勾选确认与生物识别/PIN 二次重认证，杜绝误操作泄露。
-* **自定义随机密码与离线弱密提醒**：编辑抽屉内置随机密码生成器（6~32 位、四类字符独立勾选、排除易混淆字符、主流符号加权）；内置 35,000+ 条压缩离线高频弱密词典，生成时静默规避弱模式，支持弱密码提醒。
+* **自定义随机密码 / 短语与离线弱密提醒**：编辑抽屉内置双模生成器——常规模式支持 6~32 位、四类字符独立勾选、排除易混淆字符、主流符号加权；一键切换**随机短语（Passphrase）模式**，基于官方离线 EFF Large Wordlist 词表自由调节 3~6 词，易读好记且长度可控；内置 35,000+ 条压缩离线高频弱密词典，生成时静默规避弱模式，支持弱密码提醒。
 * **剪贴板智能转换与本地备份自动发现**：支持复制段落文本一键正则批量入库；点击「解密恢复密码本」自动搜寻专属目录中最新的 `.laclave` 或历史 `.txt` 备份。
 
-### 🎨 6. 不仅安全，还很优雅
-* **丝滑物理动效与多层级深色模式**：物理弹性抽屉、双抽屉磁吸联动、原地微缩弹窗与高斯模糊过渡；深色模式采用冷岩灰多层级色阶与 16 色柔和暗色适配；内置零权限全局轻触觉振动反馈（设置页可开关）。
+### 🎨 7. 不仅安全，还很优雅
+* **丝滑物理动效与多层级深色模式**：物理弹性抽屉、双抽屉磁吸联动、原地微缩弹窗、高斯模糊过渡，以及切换语言与随机密码生成时无闪烁的平滑文字呼吸动效；深色模式采用冷岩灰多层级色阶与 16 色柔和暗色适配；内置零权限全局轻触觉振动反馈（设置页可开关）。
 * **设置页双版配色与中/英/德三语支持**：设置页采用「一组一色 + 中性灰图标」视觉秩序，提供「经典 / 柔和」配色平滑原地切换；完整支持简体中文、English、Deutsch 三语即时无刷新切换，并在英德长分类标签情况下自动切换仓库单列圆角胶囊布局。
 * **独立外观字号调节与安装包瘦身**：提供「缩小 / 标准 / 放大」三档动态字号，搭配 392dp 视口自适应缩放，兼顾不同视力需求与屏幕尺寸。
 * **强生物识别硬件适配**：收紧为硬件级强生物识别（真指纹 / 3D 结构光面容），主动屏蔽 2D 弱人脸解锁，安全与速度兼得。
@@ -86,12 +92,12 @@
 
 | 功能项 | 文件形式与支持情况 |
 | :--- | :--- |
-| **专属文件导出** | 导出为 La Clave 专属加密格式 `.laclave`（V2：PBKDF2 600,000 轮 + AES-256-GCM + 导出前内存自解密自检）。支持按需勾选携带「自动填充」与「全部 TOTP / 仅绑定账号的 TOTP」，默认写入 `Documents/LaClave/`，受限时自动降级系统文件选择器。 |
+| **专属文件导出** | 导出为 La Clave 专属加密格式 `.laclave`（V2：PBKDF2 600,000 轮 + AES-256-GCM + 导出前内存自解密自检）。支持按需勾选携带「自动填充」、「通行密钥」（独立加密块，Android 14+ 或库内已有通行密钥时显示）与「全部 TOTP / 仅绑定账号的 TOTP」，默认写入 `Documents/LaClave/`，受限时自动降级系统文件选择器。 |
 | **专属文件导入** | 支持自动发现或手动选取 `.laclave`（V2）与历史老版本 `.txt`（V1 OpenSSL 加密格式）恢复数据，单事务原子写入，100% 向前/向后兼容；强制拦截任何未加密明文 JSON 误入恢复通道。 |
-| **开放格式导出** | 支持导出为 **标准 JSON**（Bitwarden 兼容结构，默认首选，完整保留分类、多网址与 TOTP）与 **通用 CSV**（RFC 4180，不篡改密码首尾空格）；需经过明文警示、风险勾选与生物识别 / PIN 二次重认证，方便随时无锁定迁移至其他主流密码管理器。 |
-| **第三方文件导入** | 支持 **CSV / JSON / ZIP（`.1pux` / Dashlane / Proton Pass）/ XML（KeePass 2.x）**，自动嗅探识别 13 类主流来源：**Chrome、Apple 密码 / Safari、Firefox、Bitwarden、1Password、KeePass、Proton Pass、LastPass、Dashlane、Enpass、NordPass、Keeper 及通用 CSV**（注：第三方私有加密格式如 `.kdbx` 或加密 JSON 会给出明确引导，请在原应用中导出开放格式后导入）。 |
-| **TOTP 导出** | 双模式导出：① **加密导出** `.laclave-otp`（PBKDF2 600,000 轮 + AES-256-GCM + 导出前内存自解密自检）；② **通用明文导出** `.txt`（标准 `otpauth://` 逐行输出，支持绝大多数主流 2FA 验证器直接导入，含 Steam Guard 规范参数）。 |
-| **TOTP 导入** | 支持 12 类主流来源与自动识别：**La Clave（`.laclave-otp`/`.txt`）、Google Authenticator（多批次相机扫码 / 相册识码 / `otpauth-migration://` 链接）、2FAS（明文与加密 `.2fas` 直解）、andOTP（明文与 `.aes` 加密直解）、Aegis、Bitwarden、1Password（`.1pux`/CSV）、LastPass、Proton Authenticator、Ente Auth、Raivo OTP 及通用 `otpauth://` / `steam://` 文本**（支持 RFC 6238 TOTP 与 Steam Guard 5 位码，自动跳过 HOTP 并计数提示）。 |
+| **开放格式导出** | 支持导出为 **标准 JSON**（Bitwarden 兼容结构，默认首选，完整保留分类、多网址与 TOTP/HOTP）与 **通用 CSV**（RFC 4180，不篡改密码首尾空格）；需经过明文警示、风险勾选与生物识别 / PIN 二次重认证，方便随时无锁定迁移至其他主流密码管理器（**出于安全考虑，明文导出不包含通行密钥私钥**）。 |
+| **第三方文件导入** | 支持 **CSV / JSON / ZIP（`.1pux` / Dashlane / Proton Pass）/ XML（KeePass 2.x）**，自动嗅探识别 14 类主流来源：**Chrome、Apple 密码 / Safari、Firefox、Bitwarden（含通行密钥）、1Password、KeePass（含 `KPEX_PASSKEY` 通行密钥）、Proton Pass、LastPass、Dashlane、Enpass、NordPass、Keeper、FIDO CXF（Passkey 跨平台迁移）及通用 CSV**（注：第三方私有加密格式如 `.kdbx` 或加密 JSON 会给出明确引导，请在原应用中导出开放格式后导入）。 |
+| **TOTP 导出** | 双模式导出：① **加密导出** `.laclave-otp`（PBKDF2 600,000 轮 + AES-256-GCM + 导出前内存自解密自检）；② **通用明文导出** `.txt`（标准 `otpauth://` 逐行输出，支持绝大多数主流 2FA 验证器直接导入，含 HOTP 与 Steam Guard 规范参数）。 |
+| **TOTP 导入** | 支持 13 类主流来源与自动识别：**La Clave（`.laclave-otp`/`.txt`）、Google Authenticator（多批次相机扫码 / 相册识码 / `otpauth-migration://` 链接）、2FAS（明文与加密 `.2fas` 直解）、andOTP（明文与 `.aes` 加密直解）、Stratum（明文 JSON 与 Legacy `.authpro` 直解，Strong 加密提供导出引导）、Aegis、Bitwarden、1Password（`.1pux`/CSV）、LastPass、Proton Authenticator、Ente Auth、Raivo OTP 及通用 `otpauth://` / `steam://` 文本**（完整支持 RFC 6238 TOTP、RFC 4226 HOTP 计次码与 Steam Guard 5 位码）。 |
 
 ---
 
@@ -104,6 +110,7 @@
 | **网络访问权限** (`INTERNET`) | **❌ 物理移除** | **彻底未声明**。从操作系统底层切断任何外网通道，即使被恶意代码注入也绝无发起任何网络请求的能力。 |
 | **生物识别权限** (`USE_BIOMETRIC`) | **已声明** | 用于调用系统级指纹或面容识别传感器，实现开屏极速解锁与高危导出二次重认证。生物识别数据完全由系统硬件保留，应用无权接触。 |
 | **相机权限** (`CAMERA`) | **按需申请** (非必需硬件) | 仅在用户主动使用 TOTP / Google Auth 二维码扫描时申请，全程在本地内存实时解码，不保存任何照片或视频，锁屏或关闭页面即刻释放相机。 |
+| **防覆盖层劫持权限** (`HIDE_OVERLAY_WINDOWS`) | **已声明** (普通权限) | 仅在 Android 12+ 的主界面、自动填充与通行密钥授权页自动隐藏第三方非系统悬浮窗（配合触摸遮挡过滤防御点击劫持），零网络能力、无弹窗申请。 |
 | **存储读取权限** (`READ_EXTERNAL_STORAGE`) | **条件声明** (maxSdkVersion 32) | 仅在 Android 12 及以下系统用于自动扫描 `Documents/LaClave` 中的加密备份；Android 13 及以上由系统分区存储与文件选择器接管，不再申请该权限。 |
 | **存储写入权限** (`WRITE_EXTERNAL_STORAGE`) | **条件声明** (maxSdkVersion 32) | 仅在 Android 12 及以下系统上用于将导出的加密备份文件写入 Documents/LaClave 目录；Android 13 及以上系统已全面由系统分区存储接管，该权限自动失效且不被请求。 |
 | **系统云备份与换机迁出** (`allowBackup="false"` + `dataExtractionRules`) | **❌ 强制关闭** | 硬性禁用 Android 云端自动备份、adb 备份以及 Android 12+ 设备间换机（D2D）静默迁出，防止本地沙盒数据被系统暗中同步。 |
@@ -120,9 +127,9 @@
   * 密钥保护层：Android 原生硬件密钥库 **Android Keystore / StrongBox**
   * PIN 密钥加固：600,000 轮 **PBKDF2-HMAC-SHA256** 与恒定时间比对
   * 历史版本兼容：内置兼容解密层，支持无感迁移老版本 v1.1.x 本地数据及恢复历史 OpenSSL/CryptoJS `.txt` 备份
-* **离线扫码与两步验证**：`CameraX` + `ZXing-CPP` 纯离线二维码解码；纯 Kotlin 零依赖实现 RFC 6238 TOTP 与 Steam Guard 5 位码引擎
-* **密码安全与多语言**：内置 35,000+ 条压缩 FNV-64 离线弱密码词典（零 String GC 二分检索）；独立编译期强类型三语（中/英/德）i18n 架构
-* **离线资源**：本地矢量图标（Compose Material Icons）、2K 高画质 WebP 与品牌字体全量离线打包
+* **离线扫码、两步验证与通行密钥**：`CameraX` + `ZXing-CPP` 纯离线二维码解码；纯 Kotlin 零依赖实现 RFC 6238 TOTP、RFC 4226 HOTP 与 Steam Guard 5 位码引擎；零 GMS 接入 Android 14+ `CredentialProviderService`（纯 Kotlin CTAP2 CBOR + JCA ES256 / Ed25519 / RS256 WebAuthn L3）
+* **密码安全与多语言**：内置 35,000+ 条压缩 FNV-64 离线弱密码词典（零 String GC 二分检索）与官方 EFF Large 离线短语词表；独立编译期强类型三语（中/英/德）i18n 架构
+* **离线资源**：本地矢量图标（Compose Material Icons 与自绘图标）、2K 高画质 WebP 与品牌字体全量离线打包
 
 ---
 
@@ -132,17 +139,19 @@
   **Android 8.0 (API 26) 及以上**（安装包最低兼容至 Android 7.0，但 7.x 不支持任何自动填充能力，强烈建议使用 8.0+）。
 * **标准配置要求（完整自动填充与键盘栏提示）**：  
   **Android 11 (API 30) 及以上**，搭配支持内联建议的输入法（如 Gboard、微信输入法等）。
-* **全功能配置要求（实时高斯模糊动效 + 剪贴板防窥 + 浏览器原生填充）**：  
+* **完整体验配置要求（实时高斯模糊动效 + 剪贴板防窥 + 浏览器原生填充）**：  
   **Android 12+（推荐 Android 13 / API 33 及以上）**。
+* **全功能配置要求（含系统级离线通行密钥 Passkey）**：  
+  **Android 14 (API 34) 及以上**（系统原生 `CredentialProviderService` 为 Android 14 起提供；Android 13 及以下机型自动隐藏 Passkey 入口，若跨机恢复了含通行密钥的加密备份仍会完整保留并支持管理与导出）。
 * **已知兼容说明**：  
-  部分老旧定制系统（如 SmartisanOS 等基于 Android 8.x 的国产 ROM）可能部分裁剪了系统 Autofill 服务，浏览器自动填充能力亦受限于目标浏览器自身对第三方密码管理器的支持度。
+  部分老旧定制系统（如 SmartisanOS 等基于 Android 8.x 的国产 ROM）可能部分裁剪了系统 Autofill 服务，浏览器自动填充与通行密钥能力亦受限于目标浏览器自身对第三方凭据服务商的支持度。
 
 ---
 
 ## 如何下载、安装与更新？
 
 ### 📥 首次安装
-1. 前往本仓库右侧的 **[Releases](https://github.com/nexen33/LaClaveApp/releases)** 页面，下载最新的 `La.Clave_v1.3.0_release.apk` 安装包。
+1. 前往本仓库右侧的 **[Releases](https://github.com/nexen33/LaClaveApp/releases)** 页面，下载最新的 `La.Clave_v1.3.5_release.apk` 安装包。
 2. 在 Android 手机上打开安装。由于本软件由个人独立开发者签名打包且未上架商业应用市场，安装时系统可能会弹出“未知来源应用”提示，请展开详情并点击“仍要安装”即可。
 
 ### 🔄 平滑升级
@@ -184,9 +193,9 @@
 > * **多账号场景**：如果你在同一个 App 或网站下有多个常用账号（例如多个邮箱），可以在设置中关闭「自动记忆手选关联」，这样每次都会保留推荐列表供你自由挑选，而不会锁死在某一个账号上。
 > * **低侵入静默模式**：如果你不希望在未配置的页面上频繁看到填充提示，也可以开启「仅在已关联项显示填充」，未绑定的页面会保持静默不打扰。另外，如果你只希望账号的编辑和关联都由你在 App 内部手动进行，也可以关闭「登录时提示保存/更新密码」，杜绝外部登录时保存弹窗的提示打扰。
 
-### Q7: 纯离线 TOTP 验证码不联网会不准吗？手机换机时未绑定账号的 TOTP 会一起备份吗？
-> * **离线算码原理**：TOTP（以及 Steam Guard）是严格基于「密钥 + 手机当前标准时间」在本地计算的，不需要任何网络连接，只要你的手机系统时间开启了“自动设置时间”，算出的 6 位 / 5 位验证码就 100% 精准。
-> * **与自动填充联动**：当你把 TOTP 绑定到账号后，登录该网站或 App 填入密码时，如开启「自动复制到剪贴板」，App 会自动算出当前验证码按剩余秒数写入剪贴板，跳到下一步直接粘贴即可；遇到独立两步验证页时，也支持单框或 6/8 格、Steam 5 格拆分框直填。(可触发性视具体的页面情况而定)
+### Q7: 纯离线 TOTP / HOTP 验证码不联网会不准吗？手机换机时未绑定账号的验证码会一起备份吗？
+> * **离线算码原理**：TOTP（以及 Steam Guard）严格基于「密钥 + 手机当前标准时间」在本地计算，只要手机开启了“自动设置时间”，算出的 6 位 / 5 位验证码就 100% 精准；**HOTP** 则是基于单调计数器的离线计次码，点一下刷新就会自动递增并在所有共享绑定的账号之间保持同步，同样不需要联网。
+> * **与自动填充联动**：当你把验证码绑定到账号后，登录该网站或 App 填入密码时，如开启「自动复制到剪贴板」，App 会自动算出当前动态码写入剪贴板（TOTP 按剩余秒数、HOTP 按 60 秒自动清除），跳到下一步直接粘贴即可；遇到独立两步验证页时，也支持单框或 6/8 格、Steam 5 格拆分框直填。(可触发性视具体的页面情况而定)
 > * **换机完整备份**：在「加密导出密码本」时默认已勾选「全部 TOTP」，不仅会打包已绑定到账号的验证码，也会把尚未绑定账号的独立 TOTP 暂存池与快捷排序一并加密备份；你也可以随时用「TOTP 导出」单独导出加密或通用明文文件。
 
 ### Q8: 为什么切换到英语或德语后，仓库页有时会自动变成单列胶囊布局？
@@ -194,15 +203,28 @@
 > * 在 **简体中文** 下，仓库页永远锁定经典双列网格，不会发生变化；
 > * 在 **English / Deutsch** 下，如果是空库新用户，或者当前分类标签中存在超过当前字号档位阈值的较长非中文分类名（缩小 ≥10 / 标准 ≥9 / 放大 ≥8 字符），仓库页会自动切换为横向空间充裕的**单列全圆角胶囊列表**并弹出提示；如果所有标签都很短（或中文老用户尝鲜切换），则仍保留经典双列布局。
 
+### Q9: 通行密钥（Passkey）为什么需要 Android 14+？独立保存不绑账号也能正常登录和换机吗？
+> * **系统要求与开启方式**：Android 从 14 (API 34) 起才开放第三方密码管理器接入系统级 `CredentialProviderService`。在 Android 14+ 设备上打开 La Clave 设置页的「自动填充与通行密钥服务」，在系统页把 La Clave 设为首选或启用服务即可（若使用 Chrome，需在 Chrome 设置 → 自动填充服务中切换为“使用其他提供程序进行自动填充”）。
+> * **独立保存同样可用**：在网站或 App 创建通行密钥时，你可以直接关联到已有账号，也可以选择独立保存——不绑账号完全不影响日常登录，后续在对应账号的编辑抽屉里也能随时重新关联，或在设置页「已有通行密钥管理」中集中管理。
+> * **换机迁移边界**：通过「加密导出密码本」并勾选「通行密钥」即可将通行密钥私钥一并加密打包迁移到新手机；如果导出开放格式（JSON / CSV），出于明文安全考虑不会包含通行密钥私钥。
+
 ---
 
 ## 开源协议
 
-本项目采用 **知识共享 署名-非商业性使用 4.0 国际许可协议 (CC BY-NC 4.0)** 发布，版权所有归属于 **Tun&PaMa AG**。
+自 `v1.3.5` 起，本项目采用 **知识共享 署名-非商业性使用-相同方式共享 4.0 国际许可协议 (CC BY-NC-SA 4.0)** 发布，版权所有归属于 **Tun&PaMa AG** *(历史版本 `v1.3.0` 及更早版本仍适用原发布时的 CC BY-NC 4.0)*。
 - 官方标准英文法案：请参阅 [LICENSE](./LICENSE)；
-- 完整中文参考译本与条款细则：请参阅 [LICENSE.zh-CN.md](./LICENSE.zh-CN.md)。
+- 完整中文参考译本与条款细则：请参阅 [LICENSE.zh-CN.md](./LICENSE.zh-CN.md)；
+- 商标专有、衍生版强制去品牌规范与第三方许可明细：请参阅 [TRADEMARK_AND_NOTICE.md](./TRADEMARK_AND_NOTICE.md)。
 
-**特别声明：本项目仅供个人技术研究与非商业用途使用，严禁将本项目源码、编译产物或衍生版本用于任何形式的商业牟利、收费分发或商业集成。**
+**特别声明：本项目仅供个人技术研究与非商业用途使用，严禁用于任何形式的商业牟利、收费分发或商业集成。任何非商业修改或衍生发行版本必须同样以 CC BY-NC-SA 4.0 共享、完整保留原仓库超链接与版权声明，且须更换应用名与包名并彻底移除应用界面中的 `La Clave`、`Tun&PaMa AG` 及 `Tun&PaMa Familie` 品牌标识（详见 [TRADEMARK_AND_NOTICE.md](./TRADEMARK_AND_NOTICE.md)）。**
+
+## 第三方开源致谢与许可
+
+本项目离线内置或依赖以下第三方开源资源与组件（各自适用其独立开源许可，均无反向传染限制）：
+- **EFF Large Wordlist for Passphrases**（`res/raw/eff_large_wordlist.gz`）：由 [Electronic Frontier Foundation (EFF)](https://www.eff.org/deeplinks/2016/07/new-wordlists-passphrases) 创作，遵循 [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/) 许可。本项目已移除原始 5 位骰子编号与 4 个含连字符条目（保留 7,772 个纯字母词）并做 GZIP 离线压缩；引用该词表不代表获得 EFF 官方背书。
+- **离线字体（Pacifico & Instrument Serif）**：`pacifico_regular.ttf` 与官网 `instrument_serif_italic.ttf` 均遵循 [SIL Open Font License 1.1 (OFL-1.1)](https://openfontlicense.org/) 许可。
+- **核心开源依赖（Apache License 2.0）**：AndroidX / Jetpack（Compose、Material 3、Room、DataStore、CameraX、Biometric、Credentials、Autofill）、Kotlin 与 `kotlinx.serialization`，以及离线扫码底层库 `ZXing-CPP Android` 均遵循 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) 许可。
 
 ## 免责声明
 
@@ -214,7 +236,7 @@
 ---
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/839f4af8-f520-4c83-ab17-3f147d72612f" width="100%" />
+  <img src="https://github.com/user-attachments/assets/1020823e-93c4-448f-831a-a2218f9da445" width="100%" />
 </p>
 
 <p align="center">

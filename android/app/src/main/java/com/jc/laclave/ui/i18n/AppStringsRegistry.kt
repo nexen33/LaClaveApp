@@ -51,12 +51,17 @@ object AppStringsRegistry {
 val LocalAppStrings = compositionLocalOf<AppStrings> { ZhStrings }
 
 /**
- * 提供语言切换「快隐慢显」文本透明度 lambda，严格在 Draw 阶段消费，避免动画帧触发全树重组
+ * 提供语言切换文本透明度与微位移 lambda，严格在 Draw 阶段消费，避免动画帧触发全树重组，同时保持卡片与图标静止
  */
 val LocalLangTextAlphaProvider = compositionLocalOf<() -> Float> { { 1f } }
+val LocalLangTextOffsetYProvider = compositionLocalOf<() -> Float> { { 0f } }
 
 @Composable
 fun Modifier.langTextFade(): Modifier {
     val alphaProvider = LocalLangTextAlphaProvider.current
-    return this.graphicsLayer { alpha = alphaProvider() }
+    val offsetYProvider = LocalLangTextOffsetYProvider.current
+    return this.graphicsLayer {
+        alpha = alphaProvider()
+        translationY = offsetYProvider() * density
+    }
 }

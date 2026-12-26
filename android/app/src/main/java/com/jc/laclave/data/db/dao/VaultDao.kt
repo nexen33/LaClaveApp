@@ -81,6 +81,9 @@ interface VaultDao {
     @Query("UPDATE vault_entries SET categoryName = :newName, colorHex = :colorHex WHERE categoryName = :oldName")
     suspend fun reassignCategoryForEntries(oldName: String, newName: String, colorHex: String)
 
+    @Query("UPDATE vault_entries SET totpEnc = :totpEnc, updatedAt = :nowMs WHERE id = :id")
+    suspend fun updateTotpForEntry(id: Long, totpEnc: String, nowMs: Long)
+
     @Query("UPDATE vault_entries SET totpEnc = NULL, updatedAt = :nowMs WHERE id IN (:ids)")
     suspend fun clearTotpForEntries(ids: List<Long>, nowMs: Long)
 

@@ -85,6 +85,7 @@ interface AppStrings {
     // ---- 仓库页 ----
     val vaultEmpty: String
     val vaultBackToCategories: String
+    val vaultHoldCardToEditHint: String
     val cdFilterAutofill: String
     val cdFilterTotp: String
     val vaultSortOldest: String
@@ -170,6 +171,12 @@ interface AppStrings {
     val settingsAllowScreenshotSub: String
     val settingsAllowPasswordCopy: String
     val settingsAllowPasswordCopySub: String
+    val settingsForegroundAutoLock: String
+    val settingsForegroundAutoLockSub: String
+    val settingsBackgroundAutoLock: String
+    val settingsBackgroundAutoLockSub: String
+    val cdDecreaseAutoLock: String
+    val cdIncreaseAutoLock: String
 
     val settingsGroupData: String
     val settingsCryptoExport: String
@@ -260,9 +267,12 @@ interface AppStrings {
     val totpDefaultIssuer: String
     val totpUnnamedIssuer: String
     fun totpDigitsPeriod(digits: Int, period: Int): String
+    fun hotpDigitsCounter(digits: Int, counter: Long): String
     val totpSelectExistingHeader: String
     val totpRecommendedBadge: String
     val totpBoundBadge: String
+    fun totpBoundCountBadge(count: Int): String
+    val cdRefreshHotp: String
     val totpQrMigrationHintError: String
     val totpQrInvalidError: String
     val totpCameraStartError: String
@@ -273,11 +283,15 @@ interface AppStrings {
     val cdVerifyGenerate: String
 
     val pwdGenTitle: String
+    val pwdGenPassphraseTitle: String
     val pwdGenSaved: String
     val pwdGenSaveSettings: String
     val pwdGenLength: String
+    val pwdGenWordCount: String
     fun pwdGenLengthUnit(length: Int): String
+    fun pwdGenWordCountUnit(count: Int): String
     val pwdGenIncludeChars: String
+    val pwdGenPassphraseMode: String
     val pwdGenUpper: String
     val pwdGenLower: String
     val pwdGenDigits: String
@@ -287,12 +301,17 @@ interface AppStrings {
     val cdRegeneratePassword: String
     val cdDecreaseLength: String
     val cdIncreaseLength: String
+    val cdDecreaseWordCount: String
+    val cdIncreaseWordCount: String
     fun cdLengthSlider(length: Int): String
+    fun cdWordCountSlider(count: Int): String
+    val cdCopyGeneratedPassword: String
 
     // ---- 设置页弹窗与指南 ----
     val aboutBackToIntro: String
     val aboutChangelog: String
     val aboutCurrentTag: String
+    val aboutV135Items: List<String>
     val aboutV130Items: List<String>
 
     val guideIntro: String
@@ -356,6 +375,7 @@ interface AppStrings {
     val thirdPartyMetricAutofill: String
     fun thirdPartyCountUnit(count: Int): String
     fun thirdPartyEnrichedSummary(count: Int): String
+    fun thirdPartyPasskeySummary(count: Int): String
     fun thirdPartyDuplicateSummary(count: Int): String
     fun thirdPartySkippedSummary(count: Int): String
     val thirdPartyPlaintextReminder: String
@@ -401,6 +421,7 @@ interface AppStrings {
     val cdDeleteItem: String
     val totpManageDeleteOneTitle: String
     val totpManageDeleteBoundDesc: String
+    fun totpManageDeleteMultiBoundDesc(count: Int): String
     val totpManageDeleteUnboundDesc: String
     val totpManageConfirmDelete: String
     val totpManageClearAllTitle: String
@@ -503,7 +524,7 @@ interface AppStrings {
     fun toastFileTooLarge(limitLabel: String): String
     fun toastThirdPartyEmptyOrSkipped(duplicateCount: Int, skippedNonLoginCount: Int): String
     fun toastThirdPartyParseFailed(reason: String): String
-    fun toastThirdPartyImportSuccess(newCount: Int, enrichedCount: Int, totpCount: Int): String
+    fun toastThirdPartyImportSuccess(newCount: Int, enrichedCount: Int, totpCount: Int, passkeyCount: Int = 0): String
     fun toastThirdPartySaveFailed(reason: String): String
     val toastSmartFormatInvalid: String
     fun toastSmartImportSuccess(count: Int): String
@@ -576,13 +597,86 @@ interface AppStrings {
     val errTotpUnsupportedEnteEncrypted: String
     val errTotpUnsupportedBwEncrypted: String
     val errTotpUnsupportedAegisEncrypted: String
+    val errTotpUnsupportedStratumEncrypted: String
     val errTotpJsonUnrecognized: String
     val errTotpBackupCorrupt: String
     val errTotpBackupChecksumMismatch: String
     val errTotpDecryptHintLaClave: String
     val errTotpDecryptHint2Fas: String
     val errTotpDecryptHintAndOtp: String
+    val errTotpDecryptHintStratumLegacy: String
     val errTotpDecryptFailed: String
     val errTotp2FasDecryptFailed: String
     val errTotpAndOtpDecryptFailed: String
+    val errTotpStratumDecryptFailed: String
+
+    // ---- Passkey 系统服务与透明认证浮层 ----
+    val passkeyUnlockToSignIn: String
+    val passkeyBioSubCreate: String
+    val passkeyBioSubGet: String
+    val passkeyCancelCreate: String
+    val passkeyCancelSignIn: String
+    val passkeyCreateTitle: String
+    val passkeySignInTitle: String
+    val passkeyConfirmOriginTitle: String
+    val passkeyUserLabel: String
+    val passkeyBindSectionLabel: String
+    val passkeySaveStandalone: String
+    val passkeySaveStandaloneDesc: String
+    val passkeyNativeAppNotice: String
+    val passkeyOriginMismatchWarning: String
+    val passkeyCreateAction: String
+    val passkeySignInAction: String
+    val passkeyTrustAndSignInAction: String
+    val passkeyCreateFailedToast: String
+    val passkeySignInFailedToast: String
+    val passkeyDuplicateExistsToast: String
+    val passkeyNoMatchingToast: String
+
+    // ---- Passkey 前端融合、设置页合并与备份联动 ----
+    val settingsGroupAutofillPasskey: String
+    val settingsAutofillPasskeyService: String
+    val settingsPasskeyManage: String
+    val settingsPasskeyManageSub: String
+    val settingsPasskeyOpenSettingsFailToast: String
+    val passkeyManageTitle: String
+    val passkeyManageEmpty: String
+    val passkeyManageBoundTag: String
+    val passkeyManageUnboundTag: String
+    val passkeyManageUnlinkAction: String
+    val passkeyManageUnlinkOneTitle: String
+    val passkeyManageUnlinkDesc: String
+    val passkeyManageConfirmUnlink: String
+    val passkeyManageDeleteOneTitle: String
+    val passkeyManageDeleteBoundDesc: String
+    val passkeyManageDeleteStandaloneDesc: String
+    val passkeyManageConfirmDelete: String
+    fun passkeyManageConfirmDeleteCountdown(countdown: Int): String
+    val passkeyManageClearAllTitle: String
+    fun passkeyManageClearAllDesc(total: Int, bound: Int): String
+    val toastPasskeyLinked: String
+    val toastPasskeyUnlinked: String
+    val toastPasskeyDeleted: String
+    val toastPasskeyClearedAll: String
+    val editorPasskeyLabel: String
+    val passkeyDetailTitle: String
+    val passkeyDetailConfirmUnlinkAction: String
+    val passkeyDetailConfirmUnlinkPrompt: String
+    val passkeyDetailLinkFromExisting: String
+    val passkeyDetailNoUnbound: String
+    fun passkeyDetailCreatedDate(date: String): String
+    fun passkeyDetailLastUsedDate(date: String): String
+    val passkeyDetailNeverUsed: String
+    val passkeyDetailAppTag: String
+    val passkeyDetailSiteTag: String
+    val passkeyDetailDeleteAppWarning: String
+    val passkeyDetailDeleteSiteWarning: String
+    val passkeyGuideTabTitle: String
+    val passkeyGuideIntro: String
+    val passkeyGuideFaqPairs: List<Pair<String, String>>
+    val cdPasskeyConfigured: String
+    val cdFilterPasskey: String
+    val backupCarryPasskeys: String
+    val errBackupPasskeyVaultMismatch: String
+    fun toastRestoreV2WithPasskeySuccess(notesCount: Int, totpCount: Int, passkeyCount: Int): String
 }

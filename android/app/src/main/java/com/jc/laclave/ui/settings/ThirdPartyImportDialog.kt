@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -61,6 +62,7 @@ import com.jc.laclave.ui.theme.LaClaveBoldWeight
 import com.jc.laclave.ui.theme.LocalLaClaveDimens
 import com.jc.laclave.ui.theme.adaptAccentColor
 import com.jc.laclave.ui.theme.onAccentColor
+import kotlinx.coroutines.delay
 
 private val ORDERED_VAULT_IMPORT_SOURCES = listOf(
     ThirdPartyVaultSource.AUTO,
@@ -76,6 +78,7 @@ private val ORDERED_VAULT_IMPORT_SOURCES = listOf(
     ThirdPartyVaultSource.DASHLANE,
     ThirdPartyVaultSource.NORDPASS,
     ThirdPartyVaultSource.KEEPER,
+    ThirdPartyVaultSource.FIDO_CXF,
     ThirdPartyVaultSource.GENERIC_CSV
 )
 
@@ -98,6 +101,12 @@ fun ThirdPartyImportDialog(
     var latchedState by remember { mutableStateOf(state) }
     if (state.isOpen) {
         latchedState = state
+    }
+    LaunchedEffect(state.isOpen) {
+        if (!state.isOpen) {
+            delay(240L)
+            latchedState = ThirdPartyImportDialogState()
+        }
     }
     val displayState = if (state.isOpen) state else latchedState
     val isPreview = displayState.step == ThirdPartyImportDialogStep.PREVIEW && displayState.previewResult != null
@@ -317,14 +326,15 @@ fun ThirdPartyImportDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     val s = LocalAppStrings.current
-                                    PreviewMetric(s.thirdPartyMetricNew, s.thirdPartyCountUnit(preview.newNotes.size), accentTint, mutedText)
+                                    PreviewMetric(s.thirdPartyMetricNew, s.thirdPartyCountUnit(preview.newCount), accentTint, mutedText)
                                     PreviewMetric(s.thirdPartyMetricTotp, s.thirdPartyCountUnit(preview.totpCount), primaryText, mutedText)
                                     PreviewMetric(s.thirdPartyMetricAutofill, s.thirdPartyCountUnit(preview.autofillUriCount), primaryText, mutedText)
                                 }
 
                                 val s = LocalAppStrings.current
                                 val extras = buildList {
-                                    if (preview.enrichedNotes.isNotEmpty()) add(s.thirdPartyEnrichedSummary(preview.enrichedNotes.size))
+                                    if (preview.enrichedCount > 0) add(s.thirdPartyEnrichedSummary(preview.enrichedCount))
+                                    if (preview.passkeyCount > 0) add(s.thirdPartyPasskeySummary(preview.passkeyCount))
                                     if (preview.duplicateCount > 0) add(s.thirdPartyDuplicateSummary(preview.duplicateCount))
                                     if (preview.skippedNonLoginCount > 0) add(s.thirdPartySkippedSummary(preview.skippedNonLoginCount))
                                 }
@@ -381,10 +391,13 @@ fun ThirdPartyImportDialog(
                                                     text = buildString {
                                                         append(item.category)
                                                         if (item.hasTotp) append(" · 2FA")
+                                                        if (item.hasPasskey && item.category != "Passkey") append(" · Passkey")
                                                     },
                                                     fontSize = dimens.textXs,
                                                     color = mutedText,
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.widthIn(max = 120.dp)
                                                 )
                                             }
                                         }

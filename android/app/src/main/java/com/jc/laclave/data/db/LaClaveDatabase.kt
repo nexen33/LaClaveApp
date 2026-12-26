@@ -24,7 +24,7 @@ import com.jc.laclave.data.db.entities.VaultEntryUriEntity
         PasskeyCredentialEntity::class,
         ImportedTotpEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class LaClaveDatabase : RoomDatabase() {
@@ -50,6 +50,17 @@ abstract class LaClaveDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE passkey_credentials ADD COLUMN rpIdHash TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE passkey_credentials ADD COLUMN originEnc TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE passkey_credentials ADD COLUMN lastUsedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE passkey_credentials ADD COLUMN algorithm INTEGER NOT NULL DEFAULT -7")
+                db.execSQL("DROP INDEX IF EXISTS `index_passkey_credentials_rpId`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_passkey_credentials_rpIdHash` ON `passkey_credentials` (`rpIdHash`)")
+            }
+        }
+
         @Volatile
         private var instance: LaClaveDatabase? = null
 
@@ -60,7 +71,7 @@ abstract class LaClaveDatabase : RoomDatabase() {
                     LaClaveDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

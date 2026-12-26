@@ -114,15 +114,45 @@ interface VaultEntryUriDao {
 }
 
 /**
- * M9+ CredentialProviderService 预留 DAO 接口（M8 不调用）
+ * CredentialProviderService (Passkey) DAO 接口：锁定态仅通过 rpIdHash 盲索引做存在性探测
  */
 @Dao
 interface PasskeyCredentialDao {
-    @Query("SELECT * FROM passkey_credentials WHERE rpId = :rpId")
-    suspend fun findByRpId(rpId: String): List<PasskeyCredentialEntity>
+    @Query("SELECT * FROM passkey_credentials ORDER BY lastUsedAt DESC, createdAt DESC")
+    suspend fun getAll(): List<PasskeyCredentialEntity>
+
+    @Query("SELECT * FROM passkey_credentials WHERE entryId = :entryId ORDER BY lastUsedAt DESC, createdAt DESC")
+    suspend fun findByEntryId(entryId: Long): List<PasskeyCredentialEntity>
+
+    @Query("SELECT * FROM passkey_credentials WHERE rpIdHash = :rpIdHash ORDER BY lastUsedAt DESC, createdAt DESC")
+    suspend fun findByRpIdHash(rpIdHash: String): List<PasskeyCredentialEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM passkey_credentials)")
+    suspend fun hasAny(): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM passkey_credentials WHERE rpIdHash = :rpIdHash)")
+    suspend fun existsByRpIdHash(rpIdHash: String): Boolean
 
     @Upsert
     suspend fun upsertCredential(credential: PasskeyCredentialEntity)
+
+    @Upsert
+    suspend fun upsertAll(credentials: List<PasskeyCredentialEntity>)
+
+    @Query("DELETE FROM passkey_credentials WHERE credentialId = :credentialId")
+    suspend fun deleteByCredentialId(credentialId: String)
+
+    @Query("DELETE FROM passkey_credentials")
+    suspend fun deleteAll()
+
+    @Query("UPDATE passkey_credentials SET signCount = CASE WHEN signCount < 9223372036854775807 THEN MAX(signCount + 1, :signCount) ELSE signCount END, lastUsedAt = MAX(lastUsedAt, :lastUsedAt) WHERE credentialId = :credentialId")
+    suspend fun updateUsage(credentialId: String, signCount: Long, lastUsedAt: Long)
+
+    @Query("UPDATE passkey_credentials SET originEnc = :originEnc WHERE credentialId = :credentialId")
+    suspend fun updateOrigin(credentialId: String, originEnc: String)
+
+    @Query("UPDATE passkey_credentials SET entryId = :entryId WHERE credentialId = :credentialId")
+    suspend fun updateEntryBinding(credentialId: String, entryId: Long?)
 }
 
 /**
@@ -135,6 +165,9 @@ interface ImportedTotpDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(items: List<ImportedTotpEntity>)
+
+    @Query("UPDATE imported_totps SET totpUriEnc = :totpUriEnc WHERE id = :id")
+    suspend fun updateTotpUriById(id: Long, totpUriEnc: String)
 
     @Query("DELETE FROM imported_totps WHERE id = :id")
     suspend fun deleteById(id: Long)

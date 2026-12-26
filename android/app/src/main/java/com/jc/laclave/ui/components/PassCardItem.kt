@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -57,12 +58,16 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jc.laclave.core.crypto.PassNoteDto
+import com.jc.laclave.core.passkey.PasskeyCredentialDto
+import com.jc.laclave.core.totp.OtpAuthParser
+import com.jc.laclave.core.totp.TotpExchangeService
 import com.jc.laclave.core.totp.TotpGenerator
 import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.theme.LaClaveBoldWeight
@@ -81,6 +86,7 @@ fun PassCardItem(
     isExpanded: Boolean,
     isPasswordVisible: Boolean,
     allowPasswordCopy: Boolean,
+    boundPasskeys: List<PasskeyCredentialDto> = emptyList(),
     onToggleExpand: () -> Unit,
     onTogglePasswordVisibility: () -> Unit,
     onLongPressEdit: () -> Unit,
@@ -88,12 +94,18 @@ fun PassCardItem(
     onCopyPassword: (String) -> Unit,
     onCopyExtraLine: (String) -> Unit,
     onCopyTotp: (String, Int) -> Unit = { _, _ -> },
+    onIncrementHotp: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val dimens = LocalLaClaveDimens.current
     val density = LocalDensity.current
     val context = LocalContext.current
+    val totpConfig = remember(note.totpUri) {
+        note.totpUri?.takeIf { it.isNotBlank() }?.let { OtpAuthParser.parseOtpAuthUri(it) }
+    }
+    val isHotpNote = totpConfig?.isHotp == true
     val screenWidthPx = context.resources.displayMetrics.widthPixels.toFloat() + with(density) { 24.dp.toPx() }
 
     val slideInX = remember(note.id) { Animatable(-screenWidthPx) }
@@ -177,8 +189,16 @@ fun PassCardItem(
                     }
                     if (!note.totpUri.isNullOrBlank()) {
                         Icon(
-                            imageVector = TotpBadgeIcon,
+                            imageVector = if (isHotpNote) HotpBadgeIcon else TotpBadgeIcon,
                             contentDescription = s.cdTotpConfigured,
+                            tint = catColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    if (boundPasskeys.isNotEmpty()) {
+                        Icon(
+                            imageVector = PasskeyBadgeIcon,
+                            contentDescription = s.cdPasskeyConfigured,
                             tint = catColor.copy(alpha = 0.85f),
                             modifier = Modifier.size(15.dp)
                         )
@@ -327,7 +347,7 @@ fun PassCardItem(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = TotpBadgeIcon,
+                                    imageVector = if (isHotpNote) HotpBadgeIcon else TotpBadgeIcon,
                                     contentDescription = s.cdTotpConfigured,
                                     tint = catColor,
                                     modifier = Modifier.size(totpIconSizeDp)
@@ -346,7 +366,7 @@ fun PassCardItem(
                                         letterSpacing = 2.sp,
                                         lineHeight = dimens.textBase * 1.25f,
                                         style = TextStyle(fontFeatureSettings = "tnum"),
-                                        color = codeColor,
+                                        color = if (isHotpNote) MaterialTheme.colorScheme.onSurface else codeColor,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -358,29 +378,46 @@ fun PassCardItem(
                                             .clip(RoundedCornerShape(1.5.dp))
                                             .background(trackColor)
                                             .drawBehind {
-                                                val p = steppedProgress.value.coerceIn(0f, 1f)
-                                                if (p > 0f) {
-                                                    drawRoundRect(
-                                                        color = barColor,
-                                                        size = Size(size.width * p, size.height),
-                                                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
-                                                    )
+                                                if (!isHotpNote) {
+                                                    val p = steppedProgress.value.coerceIn(0f, 1f)
+                                                    if (p > 0f) {
+                                                        drawRoundRect(
+                                                            color = barColor,
+                                                            size = Size(size.width * p, size.height),
+                                                            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                                                        )
+                                                    }
                                                 }
                                             }
                                     )
                                 }
                             }
-                            SquareIconAction(
-                                bg = btnBg,
-                                iconTint = catColor,
-                                icon = Icons.Rounded.ContentCopy,
-                                contentDescription = s.cdCopyTotp,
-                                onClick = {
-                                    totpSnapshot?.let { snap ->
-                                        onCopyTotp(snap.code, snap.totalPeriodSeconds)
-                                    }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val hotpCfg = totpConfig?.takeIf { it.isHotp }
+                                if (hotpCfg != null) {
+                                    SquareIconAction(
+                                        bg = btnBg,
+                                        iconTint = catColor,
+                                        icon = Icons.Rounded.Refresh,
+                                        contentDescription = s.cdRefreshHotp,
+                                        onClick = {
+                                            LaClaveHaptics.tick(view)
+                                            onIncrementHotp(TotpExchangeService.secretFingerprint(hotpCfg))
+                                        }
+                                    )
                                 }
-                            )
+                                SquareIconAction(
+                                    bg = btnBg,
+                                    iconTint = catColor,
+                                    icon = Icons.Rounded.ContentCopy,
+                                    contentDescription = s.cdCopyTotp,
+                                    onClick = {
+                                        totpSnapshot?.let { snap ->
+                                            onCopyTotp(snap.code, if (snap.isHotp) 0 else snap.totalPeriodSeconds)
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
 

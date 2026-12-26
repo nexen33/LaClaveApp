@@ -18,6 +18,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -26,16 +27,18 @@ import java.util.zip.ZipInputStream
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 enum class TotpImportSource(val displayName: String, val fileExtensionsHint: String) {
-    AUTO("通用自动识别", ".laclave-otp / .2fas / .json / .txt / .1pux / .zip"),
+    AUTO("通用自动识别", ".laclave-otp / .authpro / .2fas / .json / .txt / .1pux / .zip"),
     LACLAVE("La Clave", ".laclave-otp / .txt"),
     TWOFAS("2FAS", ".2fas / .json"),
     GOOGLE_AUTH("Google Authenticator", "QR Code / otpauth-migration:// / .txt"),
+    STRATUM("Stratum (Authenticator Pro)", ".authpro / .json"),
     AEGIS("Aegis Authenticator", ".json / .txt"),
     BITWARDEN("Bitwarden / Keyguard", ".json"),
     LASTPASS("LastPass Authenticator", ".json"),
@@ -93,6 +96,9 @@ object TotpExchangeService {
     const val MAX_KDF_ITERATIONS = 2_000_000
     const val MAX_ANDOTP_ITERATIONS = 500_000
     private const val TWOFAS_PBKDF2_ITERATIONS = 10_000
+    private const val STRATUM_LEGACY_PBKDF2_ITERATIONS = 64_000
+    private val STRATUM_STRONG_HEADER = "AUTHENTICATORPRO".toByteArray(Charsets.US_ASCII)
+    private val STRATUM_LEGACY_HEADER = "AuthenticatorPro".toByteArray(Charsets.US_ASCII)
     private const val SALT_BYTES = 16
     private val secureRandom = SecureRandom()
 
@@ -104,10 +110,13 @@ object TotpExchangeService {
     }
 
     /**
-     * 严格密码学指纹（剥离可变的 issuer / account 标签），用于 TOTP 池聚合去重、导出防重与绑定态同步
+     * 严格密码学指纹（剥离可变的 issuer / account / HOTP counter），用于聚合去重、导出防重与绑定态同步
      */
     fun secretFingerprint(config: TotpConfig): String {
         val secret = Base32Codec.normalize(config.secret)
+        if (config.isHotp) {
+            return "$secret|${config.algorithm.uriName}|${config.digits}|hotp"
+        }
         val base = "$secret|${config.algorithm.uriName}|${config.digits}|${config.period}"
         return if (config.isSteam) "$base|steam" else base
     }
@@ -157,7 +166,8 @@ object TotpExchangeService {
                 existing.boundNotes.add(ref)
                 existing.config = existing.config.copy(
                     issuer = existing.config.issuer.ifBlank { filled.issuer },
-                    account = existing.config.account.ifBlank { filled.account }
+                    account = existing.config.account.ifBlank { filled.account },
+                    counter = if (existing.config.isHotp) maxOf(existing.config.counter, filled.counter) else existing.config.counter
                 )
             }
         }
@@ -174,7 +184,8 @@ object TotpExchangeService {
                 existing.poolIds.add(pooled.id)
                 existing.config = existing.config.copy(
                     issuer = existing.config.issuer.ifBlank { pooled.config.issuer },
-                    account = existing.config.account.ifBlank { pooled.config.account }
+                    account = existing.config.account.ifBlank { pooled.config.account },
+                    counter = if (existing.config.isHotp) maxOf(existing.config.counter, pooled.config.counter) else existing.config.counter
                 )
             }
         }
@@ -294,6 +305,20 @@ object TotpExchangeService {
 
         if (isZipBytes(rawBytes)) {
             return parseZipPayload(rawBytes, source)
+        }
+
+        // 先于 UTF-8 转码拦截 Stratum 二进制魔数头，避免破坏加密密文流
+        if (hasPrefixBytes(rawBytes, STRATUM_STRONG_HEADER) && rawBytes.size > 60) {
+            return TotpImportOutcome.UnsupportedEncrypted(
+                detectedSource = TotpImportSource.STRATUM,
+                guideMessage = s.errTotpUnsupportedStratumEncrypted
+            )
+        }
+        if (hasPrefixBytes(rawBytes, STRATUM_LEGACY_HEADER) &&
+            rawBytes.size >= 68 &&
+            (rawBytes.size - 52) % 16 == 0
+        ) {
+            return parseLegacyEncryptedStratum(rawBytes, password)
         }
 
         val asText = rawBytes.toString(Charsets.UTF_8).trim()
@@ -432,6 +457,11 @@ object TotpExchangeService {
             return parseTwoFasObject(obj, password)
         }
 
+        // 2.5 Stratum (Authenticator Pro) 明文 JSON
+        if (obj.containsKey("Authenticators") && obj["Authenticators"] is JsonArray) {
+            return parseStratumObject(obj)
+        }
+
         // 3. Aegis
         if (obj.containsKey("header") && obj.containsKey("db")) {
             return parseAegisObject(obj)
@@ -560,7 +590,8 @@ object TotpExchangeService {
             if (otp == null) { skipped++; continue }
             val tokenType = otp.str("tokenType")?.uppercase() ?: "TOTP"
             val isSteam = tokenType == "STEAM"
-            if (tokenType != "TOTP" && !isSteam) {
+            val isHotp = tokenType == "HOTP"
+            if (tokenType != "TOTP" && !isHotp && !isSteam) {
                 skipped++
                 continue
             }
@@ -591,8 +622,25 @@ object TotpExchangeService {
 
             val algo = if (isSteam) TotpAlgorithm.SHA1 else (TotpAlgorithm.fromStringOrNull(otp.str("algorithm")) ?: TotpAlgorithm.SHA1)
             val digits = if (isSteam) TotpGenerator.STEAM_DIGITS else (otp.int("digits")?.takeIf { it == 6 || it == 8 } ?: 6)
-            val period = if (isSteam) 30 else (otp.int("period")?.takeIf { it > 0 } ?: 30)
-            configs.add(TotpConfig(normalizedSecret, issuer, account, algo, digits, period, isSteam = isSteam))
+            val period = when {
+                isHotp -> 0
+                isSteam -> 30
+                else -> otp.int("period")?.takeIf { it > 0 } ?: 30
+            }
+            val counter = if (isHotp) (otp.long("counter")?.takeIf { it >= 0L } ?: 0L) else 0L
+            configs.add(
+                TotpConfig(
+                    secret = normalizedSecret,
+                    issuer = issuer,
+                    account = account,
+                    algorithm = algo,
+                    digits = digits,
+                    period = period,
+                    isSteam = isSteam,
+                    isHotp = isHotp,
+                    counter = counter
+                )
+            )
         }
         return TotpImportOutcome.Success(configs, skipped, TotpImportSource.TWOFAS)
     }
@@ -642,7 +690,8 @@ object TotpExchangeService {
             if (entry == null) { skipped++; continue }
             val entryType = entry.str("type").orEmpty()
             val isSteam = entryType.equals("steam", ignoreCase = true)
-            if (!entryType.equals("totp", ignoreCase = true) && !isSteam) {
+            val isHotp = entryType.equals("hotp", ignoreCase = true)
+            if (!entryType.equals("totp", ignoreCase = true) && !isHotp && !isSteam) {
                 skipped++
                 continue
             }
@@ -655,7 +704,12 @@ object TotpExchangeService {
             }
             val algo = if (isSteam) TotpAlgorithm.SHA1 else (TotpAlgorithm.fromStringOrNull(info.str("algo")) ?: TotpAlgorithm.SHA1)
             val digits = if (isSteam) TotpGenerator.STEAM_DIGITS else (info.int("digits")?.takeIf { it == 6 || it == 8 } ?: 6)
-            val period = if (isSteam) 30 else (info.int("period")?.takeIf { it > 0 } ?: 30)
+            val period = when {
+                isHotp -> 0
+                isSteam -> 30
+                else -> info.int("period")?.takeIf { it > 0 } ?: 30
+            }
+            val counter = if (isHotp) (info.long("counter")?.takeIf { it >= 0L } ?: 0L) else 0L
             val issuer = entry.str("issuer").orEmpty().ifBlank { if (isSteam) "Steam" else "" }
             configs.add(
                 TotpConfig(
@@ -665,11 +719,120 @@ object TotpExchangeService {
                     algorithm = algo,
                     digits = digits,
                     period = period,
-                    isSteam = isSteam
+                    isSteam = isSteam,
+                    isHotp = isHotp,
+                    counter = counter
                 )
             )
         }
         return TotpImportOutcome.Success(configs, skipped, TotpImportSource.AEGIS)
+    }
+
+    private fun parseLegacyEncryptedStratum(rawBytes: ByteArray, password: CharArray?): TotpImportOutcome {
+        val s = com.jc.laclave.ui.i18n.AppStringsRegistry.current
+        if (password == null || password.isEmpty()) {
+            return TotpImportOutcome.PasswordRequired(
+                detectedSource = TotpImportSource.STRATUM,
+                hint = s.errTotpDecryptHintStratumLegacy
+            )
+        }
+        val salt = rawBytes.copyOfRange(16, 36)
+        val iv = rawBytes.copyOfRange(36, 52)
+        val cipherBytes = rawBytes.copyOfRange(52, rawBytes.size)
+        val spec = PBEKeySpec(password, salt, STRATUM_LEGACY_PBKDF2_ITERATIONS, 256)
+        val keyBytes = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+        return try {
+            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(iv))
+            val plain = String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            val obj = CryptoJson.compact.decodeFromString<JsonObject>(plain)
+            parseStratumObject(obj)
+        } catch (_: Exception) {
+            throw IllegalArgumentException(s.errTotpStratumDecryptFailed)
+        } finally {
+            AesGcmCipher.wipe(keyBytes)
+        }
+    }
+
+    private fun parseStratumObject(obj: JsonObject): TotpImportOutcome {
+        val authenticators = obj["Authenticators"] as? JsonArray
+            ?: throw IllegalArgumentException("Stratum 文件缺少 Authenticators 数组")
+        val configs = mutableListOf<TotpConfig>()
+        var skipped = 0
+        for (elem in authenticators) {
+            val entry = elem as? JsonObject
+            if (entry == null) { skipped++; continue }
+            val type = entry.int("Type") ?: -1
+            val isHotp = type == 1
+            val isTotp = type == 2
+            val isSteam = type == 4
+            if (!isHotp && !isTotp && !isSteam) {
+                skipped++
+                continue
+            }
+            val secret = Base32Codec.normalize(entry.str("Secret").orEmpty())
+            if (!Base32Codec.isValid(secret)) {
+                skipped++
+                continue
+            }
+            val algo = if (isSteam) {
+                TotpAlgorithm.SHA1
+            } else {
+                when (entry.int("Algorithm") ?: 0) {
+                    0 -> TotpAlgorithm.SHA1
+                    1 -> TotpAlgorithm.SHA256
+                    2 -> TotpAlgorithm.SHA512
+                    else -> {
+                        skipped++
+                        continue
+                    }
+                }
+            }
+            val digits = if (isSteam) {
+                TotpGenerator.STEAM_DIGITS
+            } else {
+                val rawDigits = entry.int("Digits") ?: 6
+                if (rawDigits == 6 || rawDigits == 8) rawDigits else {
+                    skipped++
+                    continue
+                }
+            }
+            val period = when {
+                isHotp -> 0
+                isSteam -> 30
+                else -> entry.int("Period")?.takeIf { it > 0 } ?: 30
+            }
+            val counter = if (isHotp) {
+                val rawCounter = entry.long("Counter") ?: 0L
+                if (rawCounter < 0L) {
+                    skipped++
+                    continue
+                }
+                rawCounter
+            } else {
+                0L
+            }
+            val issuer = entry.str("Issuer").orEmpty().trim().ifBlank { if (isSteam) "Steam" else "" }
+            val username = entry.str("Username").orEmpty().trim()
+            configs.add(
+                TotpConfig(
+                    secret = secret,
+                    issuer = issuer,
+                    account = username,
+                    algorithm = algo,
+                    digits = digits,
+                    period = period,
+                    isSteam = isSteam,
+                    isHotp = isHotp,
+                    counter = counter
+                )
+            )
+        }
+        return TotpImportOutcome.Success(configs, skipped, TotpImportSource.STRATUM)
     }
 
     private fun parseBitwardenItems(items: JsonArray): TotpImportOutcome {
@@ -754,7 +917,9 @@ object TotpExchangeService {
             if (content == null) { skipped++; continue }
             val entryType = content.str("entry_type").orEmpty()
             val uri = content.str("uri").orEmpty()
-            val isSupportedType = entryType.equals("Totp", ignoreCase = true) || entryType.equals("Steam", ignoreCase = true)
+            val isSupportedType = entryType.equals("Totp", ignoreCase = true) ||
+                entryType.equals("Hotp", ignoreCase = true) ||
+                entryType.equals("Steam", ignoreCase = true)
             val isSupportedUri = uri.startsWith("otpauth://", ignoreCase = true) || uri.startsWith("steam://", ignoreCase = true)
             if (!isSupportedType || !isSupportedUri) {
                 skipped++
@@ -797,7 +962,8 @@ object TotpExchangeService {
             if (entry == null) { skipped++; continue }
             val type = entry.str("type")?.lowercase() ?: "totp"
             val isSteam = type == "steam"
-            if (type != "totp" && !isSteam) {
+            val isHotp = type == "hotp"
+            if (type != "totp" && !isHotp && !isSteam) {
                 skipped++
                 continue
             }
@@ -808,7 +974,12 @@ object TotpExchangeService {
             }
             val algo = if (isSteam) TotpAlgorithm.SHA1 else (TotpAlgorithm.fromStringOrNull(entry.str("algorithm")) ?: TotpAlgorithm.SHA1)
             val digits = if (isSteam) TotpGenerator.STEAM_DIGITS else (entry.int("digits")?.let { if (it == 0) 6 else it }?.takeIf { it == 6 || it == 8 } ?: 6)
-            val period = if (isSteam) 30 else (entry.int("period")?.let { if (it <= 0) 30 else it } ?: 30)
+            val period = when {
+                isHotp -> 0
+                isSteam -> 30
+                else -> entry.int("period")?.let { if (it <= 0) 30 else it } ?: 30
+            }
+            val counter = if (isHotp) (entry.long("counter")?.takeIf { it >= 0L } ?: 0L) else 0L
 
             var issuer = entry.str("issuer").orEmpty().trim()
             var label = entry.str("label").orEmpty().trim()
@@ -818,7 +989,19 @@ object TotpExchangeService {
                 label = parts[1].trim()
             }
             if (isSteam && issuer.isEmpty()) issuer = "Steam"
-            configs.add(TotpConfig(secret, issuer, label, algo, digits, period, isSteam = isSteam))
+            configs.add(
+                TotpConfig(
+                    secret = secret,
+                    issuer = issuer,
+                    account = label,
+                    algorithm = algo,
+                    digits = digits,
+                    period = period,
+                    isSteam = isSteam,
+                    isHotp = isHotp,
+                    counter = counter
+                )
+            )
         }
         return TotpImportOutcome.Success(configs, skipped, TotpImportSource.ANDOTP)
     }
@@ -870,7 +1053,8 @@ object TotpExchangeService {
             val entry = elem as? JsonObject
             if (entry == null) { skipped++; continue }
             val kind = entry.str("kind")?.lowercase() ?: "totp"
-            if (kind != "totp") {
+            val isHotp = kind == "hotp"
+            if (kind != "totp" && !isHotp) {
                 skipped++
                 continue
             }
@@ -881,7 +1065,8 @@ object TotpExchangeService {
             }
             val algo = TotpAlgorithm.fromStringOrNull(entry.str("algorithm")) ?: TotpAlgorithm.SHA1
             val digits = entry.int("digits")?.takeIf { it == 6 || it == 8 } ?: 6
-            val timer = entry.int("timer")?.takeIf { it > 0 } ?: 30
+            val timer = if (isHotp) 0 else (entry.int("timer")?.takeIf { it > 0 } ?: 30)
+            val counter = if (isHotp) (entry.long("counter")?.takeIf { it >= 0L } ?: 0L) else 0L
             configs.add(
                 TotpConfig(
                     secret = secret,
@@ -889,7 +1074,9 @@ object TotpExchangeService {
                     account = entry.str("account").orEmpty(),
                     algorithm = algo,
                     digits = digits,
-                    period = timer
+                    period = timer,
+                    isHotp = isHotp,
+                    counter = counter
                 )
             )
         }
@@ -1037,10 +1224,21 @@ object TotpExchangeService {
             (bytes[2] == 0x03.toByte() || bytes[2] == 0x05.toByte()) &&
             (bytes[3] == 0x04.toByte() || bytes[3] == 0x06.toByte())
 
+    private fun hasPrefixBytes(bytes: ByteArray, prefix: ByteArray): Boolean {
+        if (bytes.size < prefix.size) return false
+        for (i in prefix.indices) {
+            if (bytes[i] != prefix[i]) return false
+        }
+        return true
+    }
+
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull
 
     private fun JsonObject.int(key: String): Int? =
         (this[key] as? JsonPrimitive)?.intOrNull
+
+    private fun JsonObject.long(key: String): Long? =
+        (this[key] as? JsonPrimitive)?.longOrNull
 }
 

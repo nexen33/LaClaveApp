@@ -910,7 +910,8 @@ fun LaClaveSmoothCheckboxRow(
                 fontSize = resolvedFontSize,
                 fontWeight = LaClaveBoldWeight,
                 color = Color.Transparent,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             if (textProg < 0.99f) {
                 Text(
@@ -918,7 +919,8 @@ fun LaClaveSmoothCheckboxRow(
                     fontSize = resolvedFontSize,
                     fontWeight = FontWeight.Normal,
                     color = mutedText.copy(alpha = (1f - textProg).coerceIn(0f, 1f)),
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             if (textProg > 0.01f) {
@@ -927,7 +929,8 @@ fun LaClaveSmoothCheckboxRow(
                     fontSize = resolvedFontSize,
                     fontWeight = LaClaveBoldWeight,
                     color = primaryText.copy(alpha = textProg.coerceIn(0f, 1f)),
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

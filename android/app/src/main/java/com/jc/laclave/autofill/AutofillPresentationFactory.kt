@@ -54,7 +54,7 @@ object AutofillPresentationFactory {
      * 将应用图标离屏裁剪为 64×64 纯圆形 Bitmap（进程级缓存），
      * 确保各家输入法在内联建议芯片中均以纯圆形展示，不影响桌面自适应图标。
      */
-    private fun getCircularAppIconBitmap(context: Context): Bitmap? {
+    internal fun getCircularAppIconBitmap(context: Context): Bitmap? {
         cachedCircularIconBitmap?.let { return it }
         return synchronized(this) {
             cachedCircularIconBitmap?.let { return@synchronized it }
@@ -445,9 +445,10 @@ object AutofillPresentationFactory {
         code: String
     ): Dataset? {
         if (otpAutofillIds.isEmpty() || code.isEmpty()) return null
+        val otpLabel = if (note.totpUri?.startsWith("otpauth://hotp/", ignoreCase = true) == true) "HOTP" else "TOTP"
         val presentation = buildDropdownPresentation(
             packageName = context.packageName,
-            title = "${note.title} · TOTP",
+            title = "${note.title} · $otpLabel",
             subtitle = note.account.ifBlank { com.jc.laclave.ui.i18n.AppStringsRegistry.current.afTotpFallbackSub }
         )
         var fieldCount = 0

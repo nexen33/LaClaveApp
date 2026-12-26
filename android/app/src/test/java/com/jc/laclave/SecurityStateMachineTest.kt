@@ -232,6 +232,77 @@ class SecurityStateMachineTest {
     }
 
     @Test
+    fun autoLockCoordinator_supportsCustomIndependentTimeoutsAndNewEntryThresholdRule() = runTest {
+        var now = 100_000L
+        var lockCount = 0
+        val coordinator = AutoLockCoordinator(
+            scope = this,
+            clock = { now },
+            onLock = { lockCount++ },
+            onAutoExit = {}
+        )
+
+        // 1. 设定前台 59s（< 60s）与后台 30s（正交独立，允许前台 < 或 > 后台）
+        coordinator.onUnlocked(isNewEntryDrawerOpen = false)
+        coordinator.updateTimeouts(
+            foregroundSeconds = 59,
+            backgroundSeconds = 30,
+            isAuthenticated = true,
+            isNewEntryDrawerOpen = false
+        )
+        advanceTimeBy(58_999L)
+        runCurrent()
+        assertEquals(0, lockCount)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(1, lockCount)
+
+        // 2. 前台 59s (< 60s) 时新建抽屉依然维持 60s
+        coordinator.onUnlocked(isNewEntryDrawerOpen = true)
+        advanceTimeBy(59_999L)
+        runCurrent()
+        assertEquals(1, lockCount)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(2, lockCount)
+
+        // 3. 设定前台 65s (>= 60s) 时全局含新建抽屉均采用 65s
+        coordinator.updateTimeouts(
+            foregroundSeconds = 65,
+            backgroundSeconds = 30,
+            isAuthenticated = false,
+            isNewEntryDrawerOpen = false
+        )
+        coordinator.onUnlocked(isNewEntryDrawerOpen = true)
+        advanceTimeBy(64_999L)
+        runCurrent()
+        assertEquals(2, lockCount)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(3, lockCount)
+
+        // 4. 前台 10s、后台 30s（前台 < 后台正交组合）：后台 25s 回前台不锁，且立即恢复 10s 前台倒计时
+        coordinator.updateTimeouts(
+            foregroundSeconds = 10,
+            backgroundSeconds = 30,
+            isAuthenticated = false,
+            isNewEntryDrawerOpen = false
+        )
+        coordinator.onUnlocked(isNewEntryDrawerOpen = false)
+        coordinator.onAppBackground()
+        now += 25_000L
+        coordinator.onAppForeground(isAuthenticated = true, isNewEntryDrawerOpen = false)
+        assertEquals(3, lockCount)
+        advanceTimeBy(9_999L)
+        runCurrent()
+        assertEquals(3, lockCount)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(4, lockCount)
+        coordinator.onLockedCleanup()
+    }
+
+    @Test
     fun lockoutStateMachine_resistsClockRollbackViaMonotonicClock() {
         var state = LockoutStateDto()
         val wallT0 = 1_000_000L

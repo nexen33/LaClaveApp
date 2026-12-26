@@ -72,6 +72,7 @@ object EnStrings : AppStrings {
 
     override val vaultEmpty = "No accounts yet"
     override val vaultBackToCategories = "Back"
+    override val vaultHoldCardToEditHint = "Hold card to edit"
     override val cdFilterAutofill = "Filter Autofill"
     override val cdFilterTotp = "Filter TOTP"
     override val vaultSortOldest = "Oldest first"
@@ -156,6 +157,12 @@ object EnStrings : AppStrings {
     override val settingsAllowScreenshotSub = "Capture visible passwords"
     override val settingsAllowPasswordCopy = "Allow Password Copy"
     override val settingsAllowPasswordCopySub = "Copy visible passwords"
+    override val settingsForegroundAutoLock = "Foreground Auto-Lock"
+    override val settingsForegroundAutoLockSub = "Lock after idle"
+    override val settingsBackgroundAutoLock = "Background Auto-Lock"
+    override val settingsBackgroundAutoLockSub = "Lock in background"
+    override val cdDecreaseAutoLock = "Decrease auto-lock time"
+    override val cdIncreaseAutoLock = "Increase auto-lock time"
 
     override val settingsGroupData = "Data Management"
     override val settingsCryptoExport = "Encrypted Backup"
@@ -174,7 +181,7 @@ object EnStrings : AppStrings {
     override val settingsFooterJumpReleaseToast = "Opening official releases page..."
 
     override val confirmDeleteNoteTitle = "Delete Account"
-    override val confirmDeleteNoteMessage = "Permanently delete this account? This cannot be undone."
+    override val confirmDeleteNoteMessage = "Permanently delete this account?\nThis cannot be undone."
     override val confirmDeleteNoteAction = "Delete"
     override val confirmReassignColorsTitle = "Shuffle Colors"
     override val confirmReassignColorsMessage = "Randomly reassign colors for all categories?"
@@ -257,11 +264,15 @@ object EnStrings : AppStrings {
     override val cdVerifyGenerate = "Verify and generate"
 
     override val pwdGenTitle = "Password Generator"
+    override val pwdGenPassphraseTitle = "Passphrase Generator"
     override val pwdGenSaved = "Saved"
     override val pwdGenSaveSettings = "Save"
     override val pwdGenLength = "Length"
+    override val pwdGenWordCount = "Words"
     override fun pwdGenLengthUnit(length: Int) = "$length"
+    override fun pwdGenWordCountUnit(count: Int) = "$count"
     override val pwdGenIncludeChars = "Characters"
+    override val pwdGenPassphraseMode = "Passphrase"
     override val pwdGenUpper = "Upper A-Z"
     override val pwdGenLower = "Lower a-z"
     override val pwdGenDigits = "Digits 0-9"
@@ -271,11 +282,29 @@ object EnStrings : AppStrings {
     override val cdRegeneratePassword = "Regenerate password"
     override val cdDecreaseLength = "Decrease length"
     override val cdIncreaseLength = "Increase length"
+    override val cdDecreaseWordCount = "Decrease words"
+    override val cdIncreaseWordCount = "Increase words"
     override fun cdLengthSlider(length: Int) = "Password length slider, $length characters"
+    override fun cdWordCountSlider(count: Int) = "Passphrase word count slider, $count words"
+    override val cdCopyGeneratedPassword = "Copy generated password"
 
     override val aboutBackToIntro = "Back"
     override val aboutChangelog = "Changelog"
-    override val aboutCurrentTag = "v1.3.0 (Current)"
+    override val aboutCurrentTag = "v1.3.5 (Current)"
+    override val aboutV135Items = listOf(
+        "- New: Offline Passkeys, link & manage",
+        "- New: Import Passkeys from 3rd-party",
+        "- New: Multi-account TOTP & HOTP support",
+        "- New: Expanded TOTP import sources",
+        "- New: Random passphrases (3–6 words)",
+        "- New: Temp copy for generated passwords",
+        "- New: Custom idle & background lock",
+        "- Improved: Optional Passkeys in backups",
+        "- Improved: Autofill/Passkey UI & guide",
+        "- Improved: Language & drawer text fade",
+        "- Improved: Vault hold-to-edit card hint",
+        "- Fix: Resume lock timer & return state"
+    )
     override val aboutV130Items = listOf(
         "- New: Offline TOTP authenticator & tools",
         "- New: Offline QR scanner for TOTP import",
@@ -379,6 +408,7 @@ object EnStrings : AppStrings {
     override val thirdPartyMetricAutofill = "Autofill"
     override fun thirdPartyCountUnit(count: Int) = "$count"
     override fun thirdPartyEnrichedSummary(count: Int) = "Enriched $count"
+    override fun thirdPartyPasskeySummary(count: Int) = if (count == 1) "1 Passkey" else "$count Passkeys"
     override fun thirdPartyDuplicateSummary(count: Int) = "Skipped $count duplicates"
     override fun thirdPartySkippedSummary(count: Int) = "Skipped $count non-logins"
     override val thirdPartyPlaintextReminder = "Export files contain plaintext logins.\nDelete the source file after import."
@@ -424,6 +454,8 @@ object EnStrings : AppStrings {
     override val cdDeleteItem = "Delete item"
     override val totpManageDeleteOneTitle = "Delete this TOTP?"
     override val totpManageDeleteBoundDesc = "Unlinks from the account and removes this TOTP.\n(The account itself stays intact.)"
+    override fun totpManageDeleteMultiBoundDesc(count: Int) =
+        "Unlinks $count accounts and removes this TOTP.\n(All linked accounts stay intact.)"
     override val totpManageDeleteUnboundDesc = "Permanently removes this item from TOTP list.\nThis cannot be undone."
     override val totpManageConfirmDelete = "Delete"
     override val totpManageClearAllTitle = "Clear all TOTP codes?"
@@ -556,11 +588,12 @@ object EnStrings : AppStrings {
         else -> "No valid accounts found"
     }
     override fun toastThirdPartyParseFailed(reason: String) = "Parse failed: $reason"
-    override fun toastThirdPartyImportSuccess(newCount: Int, enrichedCount: Int, totpCount: Int): String {
+    override fun toastThirdPartyImportSuccess(newCount: Int, enrichedCount: Int, totpCount: Int, passkeyCount: Int): String {
         val parts = buildList {
             if (newCount > 0) add("$newCount new")
             if (enrichedCount > 0) add("$enrichedCount enriched")
             if (totpCount > 0) add("$totpCount TOTP")
+            if (passkeyCount > 0) add(if (passkeyCount == 1) "1 passkey" else "$passkeyCount passkeys")
         }
         return "Vault imported\n${parts.joinToString(", ")}"
     }
@@ -583,7 +616,7 @@ object EnStrings : AppStrings {
     override val toastTotpCopied = "Code copied"
 
     override val totpManualEmpty = "Enter key or otpauth:// URI"
-    override val totpManualInvalidUri = "Invalid URI (TOTP / Steam only)"
+    override val totpManualInvalidUri = "Invalid URI (TOTP / HOTP / Steam)"
     override val totpManualUseSettingsMigration = "Use Settings → Import TOTP"
     override val totpManualKeyTooShort = "Key too short — enter full Base32"
     override val totpManualInvalidBase32 = "Invalid key — must be valid Base32"
@@ -636,13 +669,101 @@ object EnStrings : AppStrings {
     override val errTotpUnsupportedEnteEncrypted = "Encrypted Ente export unsupported — export Plain text"
     override val errTotpUnsupportedBwEncrypted = "Encrypted Bitwarden JSON unsupported — export unencrypted JSON"
     override val errTotpUnsupportedAegisEncrypted = "Encrypted Aegis file unsupported — export unencrypted JSON or TXT"
+    override val errTotpUnsupportedStratumEncrypted = "Encrypted Stratum (.authpro) unsupported — export unencrypted JSON in Stratum"
     override val errTotpJsonUnrecognized = "Unrecognized JSON structure"
     override val errTotpBackupCorrupt = "Corrupt La Clave TOTP backup"
     override val errTotpBackupChecksumMismatch = "TOTP backup checksum mismatch"
     override val errTotpDecryptHintLaClave = "Encrypted La Clave TOTP backup — enter password"
     override val errTotpDecryptHint2Fas = "Encrypted 2FAS backup — enter password"
     override val errTotpDecryptHintAndOtp = "Encrypted andOTP backup — enter password"
+    override val errTotpDecryptHintStratumLegacy = "Legacy encrypted Stratum backup — enter password"
     override val errTotpDecryptFailed = "Decryption failed: wrong password or corrupt file"
     override val errTotp2FasDecryptFailed = "2FAS decryption failed: wrong password or corrupt file"
     override val errTotpAndOtpDecryptFailed = "andOTP decryption failed: wrong password or corrupt file"
+    override val errTotpStratumDecryptFailed = "Stratum decryption failed: wrong password or corrupt file"
+    override fun hotpDigitsCounter(digits: Int, counter: Long) = "HOTP · $digits digits · #$counter"
+    override fun totpBoundCountBadge(count: Int) = "${count}x bound"
+    override val cdRefreshHotp = "Next HOTP code"
+
+    override val passkeyUnlockToSignIn = "Unlock La Clave to sign in"
+    override val passkeyBioSubCreate = "Authenticate to create passkey"
+    override val passkeyBioSubGet = "Authenticate to sign in with passkey"
+    override val passkeyCancelCreate = "Cancel creation"
+    override val passkeyCancelSignIn = "Cancel sign-in"
+    override val passkeyCreateTitle = "Create Passkey"
+    override val passkeySignInTitle = "Choose a Passkey"
+    override val passkeyConfirmOriginTitle = "Confirm App & Sign In"
+    override val passkeyUserLabel = "Account"
+    override val passkeyBindSectionLabel = "Link to Account"
+    override val passkeySaveStandalone = "Save standalone"
+    override val passkeySaveStandaloneDesc = "Do not link to an existing entry"
+    override val passkeyNativeAppNotice = "Offline mode cannot verify app domains.\nConfirm this app is trusted before saving."
+    override val passkeyOriginMismatchWarning = "This app's signature differs from the\nsaved origin. Verify before signing in."
+    override val passkeyCreateAction = "Create Passkey"
+    override val passkeySignInAction = "Sign In"
+    override val passkeyTrustAndSignInAction = "Trust & Sign In"
+    override val passkeyCreateFailedToast = "Failed to create passkey"
+    override val passkeySignInFailedToast = "Passkey sign-in failed"
+    override val passkeyDuplicateExistsToast = "A passkey already exists for this account"
+    override val passkeyNoMatchingToast = "No matching passkey found"
+
+    override val settingsGroupAutofillPasskey = "Autofill & Passkeys"
+    override val settingsAutofillPasskeyService = "Autofill/Passkey Service"
+    override val settingsPasskeyManage = "Manage Passkeys"
+    override val settingsPasskeyManageSub = "View, unlink or delete passkeys"
+    override val settingsPasskeyOpenSettingsFailToast = "Cannot open passkey settings — enable manually"
+    override val passkeyManageTitle = "Saved Passkeys"
+    override val passkeyManageEmpty = "No saved passkeys yet"
+    override val passkeyManageBoundTag = "Linked"
+    override val passkeyManageUnboundTag = "Unlinked"
+    override val passkeyManageUnlinkAction = "Unlink"
+    override val passkeyManageUnlinkOneTitle = "Unlink this passkey?"
+    override val passkeyManageUnlinkDesc = "Only removes the app link; sign-in still works.\n(The passkey stays intact and can be relinked.)"
+    override val passkeyManageConfirmUnlink = "Unlink"
+    override val passkeyManageDeleteOneTitle = "Delete this passkey?"
+    override val passkeyManageDeleteBoundDesc = "You can no longer sign in with this passkey.\n(The linked account stays intact. Cannot be undone.)"
+    override val passkeyManageDeleteStandaloneDesc = "You can no longer sign in with this passkey.\nThis cannot be undone."
+    override val passkeyManageConfirmDelete = "Delete"
+    override fun passkeyManageConfirmDeleteCountdown(countdown: Int) =
+        if (countdown > 0) "Delete (${countdown}s)" else "Delete"
+    override val passkeyManageClearAllTitle = "Clear all passkeys?"
+    override fun passkeyManageClearAllDesc(total: Int, bound: Int): String = if (bound > 0) {
+        "Permanently removes all $total passkeys\n($bound linked; accounts stay intact).\nRe-registration required. Cannot be undone."
+    } else {
+        "Permanently removes all $total passkeys.\nRe-registration required. Cannot be undone."
+    }
+    override val toastPasskeyLinked = "Passkey linked to account"
+    override val toastPasskeyUnlinked = "Passkey unlinked from account"
+    override val toastPasskeyDeleted = "Passkey deleted"
+    override val toastPasskeyClearedAll = "All passkeys cleared"
+    override val editorPasskeyLabel = "Passkey"
+    override val passkeyDetailTitle = "Passkey"
+    override val passkeyDetailConfirmUnlinkAction = "Confirm"
+    override val passkeyDetailConfirmUnlinkPrompt = "Unlink this\npasskey?"
+    override val passkeyDetailLinkFromExisting = "Link existing passkey"
+    override val passkeyDetailNoUnbound = "No unlinked passkeys available"
+    override fun passkeyDetailCreatedDate(date: String) = "Created $date"
+    override fun passkeyDetailLastUsedDate(date: String) = "Used $date"
+    override val passkeyDetailNeverUsed = "Never used"
+    override val passkeyDetailAppTag = "App"
+    override val passkeyDetailSiteTag = "Site"
+    override val passkeyDetailDeleteAppWarning = "After deletion,\nre-register in the app.\nCannot be undone."
+    override val passkeyDetailDeleteSiteWarning = "After deletion,\nre-register on the site.\nCannot be undone."
+    override val passkeyGuideTabTitle = "Passkeys"
+    override val passkeyGuideIntro = "Passkeys replace passwords with biometric or PIN sign-in for sites and apps. All private keys stay encrypted locally with zero cloud upload."
+    override val passkeyGuideFaqPairs = listOf(
+        "How to enable Passkeys?" to "Requires Android 14+. Turn on \"Autofill/Passkey Service\" and enable La Clave in system credential settings. In Chrome, also set Settings → Autofill services to \"Autofill using another service\".",
+        "How to add a Passkey?" to "Choose \"Create a passkey\" in a site or app's security settings, pick La Clave in the system sheet, and unlock. You can link it to an existing account or save it standalone.",
+        "How to link an unlinked Passkey later?" to "Open a matching account's editor drawer—La Clave automatically detects recommended unlinked passkeys and shows a grey Passkey bar on the right. Tap it to pick from the recommended list and save.",
+        "Do standalone Passkeys still work?" to "Yes. Sign-in matches passkeys by site domain or app identity rather than vault links. Standalone or unlinked passkeys work normally and are included in encrypted backups."
+    )
+    override val cdPasskeyConfigured = "Passkey linked"
+    override val cdFilterPasskey = "Passkeys only"
+    override val backupCarryPasskeys = "Passkeys"
+    override val errBackupPasskeyVaultMismatch = "Backup passkey block corrupted: checksum mismatch"
+    override fun toastRestoreV2WithPasskeySuccess(notesCount: Int, totpCount: Int, passkeyCount: Int): String {
+        val accLabel = if (notesCount == 1) "1 account" else "$notesCount accounts"
+        val pkLabel = if (passkeyCount == 1) "1 passkey" else "$passkeyCount passkeys"
+        return "Restored via V2 format\n$accLabel, $totpCount TOTP, $pkLabel"
+    }
 }

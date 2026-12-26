@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(FlowPreview::class)
 class LaClaveViewModel(application: Application) : AndroidViewModel(application) {
@@ -57,6 +58,8 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     private val vaultRepo = app.vaultRepo
     private val pinVerifyMutex = app.pinVerifyMutex
     private val exportPayloadMutex = Mutex()
+    private val passkeyMutationMutex = Mutex()
+    private var activeBackupCryptoJob: Job? = null
     private val totpExchangeMutex = Mutex()
     private val thirdPartyImportMutex = Mutex()
     private var activeThirdPartyImportJob: Job? = null
@@ -77,8 +80,20 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     private var pendingExportContent: String? = null
     private var pendingTotpExportContent: String? = null
     private var pendingTotpImportBytes: ByteArray? = null
+    private var pendingThirdPartyNewNotes: List<PassNoteDto> = emptyList()
+    private var pendingThirdPartyEnrichedNotes: List<PassNoteDto> = emptyList()
+    private var pendingThirdPartyPasskeys: List<com.jc.laclave.data.parser.StagedThirdPartyPasskey> = emptyList()
+    private var thirdPartyImportSessionId: Long = 0L
+    private val lockEpoch = AtomicLong(0L)
     private var hasCompletedFirstSetupCached = false
     private var hasActiveEntriesCached = false
+
+    private fun clearPendingThirdPartyImportStaging() {
+        pendingThirdPartyNewNotes = emptyList()
+        pendingThirdPartyEnrichedNotes = emptyList()
+        pendingThirdPartyPasskeys = emptyList()
+        thirdPartyImportSessionId++
+    }
 
     var onRequestAppExit: (() -> Unit)? = null
 
@@ -93,8 +108,11 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         autoLock.onLockedCleanup()
+        activeBackupCryptoJob?.cancel()
+        activeBackupCryptoJob = null
         vaultRepo.lockAndWipeMemorySync()
         wipePendingTotpBuffers()
+        clearPendingThirdPartyImportStaging()
         pendingExportContent = null
         onRequestAppExit = null
         onRequestCreateOpenExportFile = null
@@ -116,7 +134,9 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                 showAlert(AppStringsRegistry.current.toastVaultLoadFailed, isBottom = true, severity = AlertSeverity.ERROR)
             }
             refreshLockoutStatus()
-            val hasEntries = withContext(Dispatchers.IO) { db.vaultDao().hasActiveEntries() }
+            val hasEntries = withContext(Dispatchers.IO) {
+                db.vaultDao().hasActiveEntries() || db.passkeyCredentialDao().hasAny()
+            }
             var firstSetupDone = prefsRepo.hasCompletedFirstSetup()
             if (hasEntries && !firstSetupDone) {
                 prefsRepo.markFirstSetupCompleted()
@@ -176,12 +196,19 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefsRepo.settingsFlow.collect { settings ->
                 _uiState.update { it.copy(settings = settings) }
+                val st = _uiState.value
+                autoLock.updateTimeouts(
+                    foregroundSeconds = settings.foregroundAutoLockSeconds,
+                    backgroundSeconds = settings.backgroundAutoLockSeconds,
+                    isAuthenticated = st.isAuthPassed,
+                    isNewEntryDrawerOpen = st.isEditorOpen && st.editingNoteId == null
+                )
             }
         }
 
         viewModelScope.launch {
             vaultRepo.notes.collect { notes ->
-                val hasEntriesNow = notes.isNotEmpty()
+                val hasEntriesNow = notes.isNotEmpty() || vaultRepo.passkeys.value.isNotEmpty()
                 if (hasEntriesNow && !hasCompletedFirstSetupCached) {
                     hasCompletedFirstSetupCached = true
                     prefsRepo.markFirstSetupCompleted()
@@ -190,7 +217,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                     val nextHasEntries = if (state.isAuthPassed) hasEntriesNow else hasActiveEntriesCached
                     hasActiveEntriesCached = nextHasEntries
                     state.copy(
-                        notes = notes,
+                        notes = if (state.isAuthPassed) notes else emptyList(),
                         showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
                             isDefaultPin = state.isDefaultPin,
                             hasCompletedFirstSetup = hasCompletedFirstSetupCached,
@@ -203,7 +230,31 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             vaultRepo.importedTotps.collect { pooled ->
-                _uiState.update { it.copy(importedTotps = pooled) }
+                _uiState.update { state ->
+                    state.copy(importedTotps = if (state.isAuthPassed) pooled else emptyList())
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            vaultRepo.passkeys.collect { list ->
+                val hasEntriesNow = list.isNotEmpty() || vaultRepo.notes.value.isNotEmpty()
+                if (hasEntriesNow && !hasCompletedFirstSetupCached) {
+                    hasCompletedFirstSetupCached = true
+                    prefsRepo.markFirstSetupCompleted()
+                }
+                _uiState.update { state ->
+                    val nextHasEntries = if (state.isAuthPassed) hasEntriesNow else hasActiveEntriesCached
+                    hasActiveEntriesCached = nextHasEntries
+                    state.copy(
+                        passkeys = if (state.isAuthPassed) list else emptyList(),
+                        showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                            isDefaultPin = state.isDefaultPin,
+                            hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                            hasActiveEntries = nextHasEntries
+                        )
+                    )
+                }
             }
         }
 
@@ -275,6 +326,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun unlockVaultAndEnter(prefetchedWrap: com.jc.laclave.core.crypto.KeyWrapInfoDto? = null) {
+        val epoch = lockEpoch.get()
         val wrap = prefetchedWrap ?: prefsRepo.getKeyWrap()
         if (wrap == null) {
             showAlert(AppStringsRegistry.current.toastKeyMissingRestore, isBottom = true, severity = AlertSeverity.ERROR)
@@ -285,14 +337,38 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
             dek = withContext(Dispatchers.IO) {
                 KeystoreEnvelopeManager.unwrapDek(wrap.wrappedDek, wrap.wrapIv)
             }
-            vaultRepo.unlockWithDek(dek)
+            if (lockEpoch.get() != epoch) return
+            val decryptedNotes = vaultRepo.unlockWithDek(dek)
+            if (lockEpoch.get() != epoch) {
+                vaultRepo.lockAndWipeMemory()
+                return
+            }
+            val currentTotps = vaultRepo.importedTotps.value
+            val currentPasskeys = vaultRepo.passkeys.value
+            val hasAnyNow = decryptedNotes.isNotEmpty() || currentPasskeys.isNotEmpty()
+            if (hasAnyNow) {
+                hasActiveEntriesCached = true
+            }
             val newDrawer = _uiState.value.isEditorOpen && _uiState.value.editingNoteId == null
             _uiState.update {
-                it.copy(isAuthPassed = true, isAutoLocked = false, pinDialog = PinDialogState())
+                it.copy(
+                    isAuthPassed = true,
+                    isAutoLocked = false,
+                    notes = decryptedNotes,
+                    importedTotps = currentTotps,
+                    passkeys = currentPasskeys,
+                    pinDialog = PinDialogState(),
+                    showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                        isDefaultPin = it.isDefaultPin,
+                        hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                        hasActiveEntries = hasAnyNow || hasActiveEntriesCached
+                    )
+                )
             }
             autoLock.onUnlocked(newDrawer)
             InstalledAppCatalog.preloadAfterUnlock(viewModelScope, getApplication())
             viewModelScope.launch { PasswordStrengthAdvisor.ensureLoaded(getApplication()) }
+            viewModelScope.launch { PasswordGenerator.ensureWordlistLoaded(getApplication()) }
         } catch (_: Exception) {
             showAlert(AppStringsRegistry.current.toastDecryptVaultFailed, isBottom = true, severity = AlertSeverity.ERROR)
         } finally {
@@ -459,9 +535,13 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun lockApp(isAutoLocked: Boolean) {
+        lockEpoch.incrementAndGet()
         autoLock.onLockedCleanup()
         wipePendingTotpBuffers()
+        clearPendingThirdPartyImportStaging()
         pendingExportContent = null
+        activeBackupCryptoJob?.cancel()
+        activeBackupCryptoJob = null
         activeThirdPartyImportJob?.cancel()
         activeThirdPartyImportJob = null
         activeOpenExportJob?.cancel()
@@ -474,6 +554,9 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 isAuthPassed = false,
                 isAutoLocked = isAutoLocked,
+                notes = emptyList(),
+                importedTotps = emptyList(),
+                passkeys = emptyList(),
                 visiblePasswordIds = emptySet(),
                 expandedHomeCardId = null,
                 expandedVaultCardIds = emptySet(),
@@ -483,10 +566,14 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                 showAboutDialog = false,
                 showAutofillGuideDialog = false,
                 showTotpManagementDialog = false,
+                showPasskeyManagementDialog = false,
                 showOpenFormatExportDialog = false,
                 isOpenFormatExportProcessing = false,
                 showPasswordGenDrawer = false,
                 passwordGenAccentHex = null,
+                showPasskeyDetailDrawer = false,
+                passkeyDetailAccentHex = null,
+                generatedPasswordNonce = 0L,
                 showColorReassignConfirm = false,
                 showBioDisableConfirm = false,
                 pinDialog = PinDialogState(),
@@ -521,7 +608,10 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                 totpConfigDraftUri = null,
                 totpConfigDraftPoolId = null,
                 showPasswordGenDrawer = false,
-                passwordGenAccentHex = null
+                passwordGenAccentHex = null,
+                showPasskeyDetailDrawer = false,
+                passkeyDetailAccentHex = null,
+                generatedPasswordNonce = 0L
             )
         }
         autoLock.onSceneChanged(_uiState.value.isAuthPassed, false)
@@ -607,7 +697,10 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                 totpConfigAccentHex = null,
                 hasTotpConfigDraft = false,
                 totpConfigDraftUri = null,
-                totpConfigDraftPoolId = null
+                totpConfigDraftPoolId = null,
+                showPasskeyDetailDrawer = false,
+                passkeyDetailAccentHex = null,
+                generatedPasswordNonce = 0L
             )
         }
         autoLock.onSceneChanged(_uiState.value.isAuthPassed, noteId == null)
@@ -637,7 +730,10 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                 totpConfigDraftUri = null,
                 totpConfigDraftPoolId = null,
                 showPasswordGenDrawer = false,
-                passwordGenAccentHex = null
+                passwordGenAccentHex = null,
+                showPasskeyDetailDrawer = false,
+                passkeyDetailAccentHex = null,
+                generatedPasswordNonce = 0L
             )
         }
         autoLock.onSceneChanged(_uiState.value.isAuthPassed, false)
@@ -735,6 +831,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
 
     fun openPasswordGenDrawer(accentHex: String) {
         viewModelScope.launch { PasswordStrengthAdvisor.ensureLoaded(getApplication()) }
+        viewModelScope.launch { PasswordGenerator.ensureWordlistLoaded(getApplication()) }
         _uiState.update {
             it.copy(
                 showPasswordGenDrawer = true,
@@ -752,12 +849,144 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openPasskeyDetailDrawer(accentHex: String) {
+        _uiState.update {
+            it.copy(
+                showPasskeyDetailDrawer = true,
+                passkeyDetailAccentHex = accentHex
+            )
+        }
+    }
+
+    fun closePasskeyDetailDrawer() {
+        _uiState.update {
+            it.copy(
+                showPasskeyDetailDrawer = false,
+                passkeyDetailAccentHex = null
+            )
+        }
+    }
+
+    fun setShowPasskeyManagementDialog(show: Boolean) {
+        _uiState.update { it.copy(showPasskeyManagementDialog = show) }
+    }
+
+    fun linkPasskey(credentialId: String, entryId: Long) {
+        viewModelScope.launch {
+            passkeyMutationMutex.withLock {
+                try {
+                    val updated = vaultRepo.updatePasskeyBinding(credentialId, entryId)
+                    if (updated) {
+                        prefsRepo.updateSettings { settings ->
+                            if (credentialId in settings.unlinkedPasskeyHistory) {
+                                settings.copy(unlinkedPasskeyHistory = settings.unlinkedPasskeyHistory - credentialId)
+                            } else settings
+                        }
+                        if (_uiState.value.isAuthPassed) {
+                            _uiState.update { it.copy(hapticTickNonce = it.hapticTickNonce + 1) }
+                            showAlert(AppStringsRegistry.current.toastPasskeyLinked, isBottom = false, severity = AlertSeverity.SUCCESS)
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // 锁屏临界点或存储异常时不闪退
+                }
+            }
+        }
+    }
+
+    fun unlinkPasskey(credentialId: String) {
+        viewModelScope.launch {
+            passkeyMutationMutex.withLock {
+                try {
+                    val prevEntryId = vaultRepo.passkeys.value.firstOrNull { it.credentialId == credentialId }?.entryId
+                    val updated = vaultRepo.updatePasskeyBinding(credentialId, null)
+                    if (updated) {
+                        if (prevEntryId != null) {
+                            prefsRepo.updateSettings { settings ->
+                                settings.copy(
+                                    unlinkedPasskeyHistory = settings.unlinkedPasskeyHistory + (credentialId to prevEntryId)
+                                )
+                            }
+                        }
+                        if (_uiState.value.isAuthPassed) {
+                            _uiState.update { it.copy(hapticTickNonce = it.hapticTickNonce + 1) }
+                            showAlert(AppStringsRegistry.current.toastPasskeyUnlinked, isBottom = false, severity = AlertSeverity.SUCCESS)
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // 锁屏临界点或存储异常时不闪退
+                }
+            }
+        }
+    }
+
+    fun deletePasskey(credentialId: String) {
+        viewModelScope.launch {
+            passkeyMutationMutex.withLock {
+                try {
+                    val deleted = vaultRepo.deletePasskey(credentialId)
+                    if (deleted) {
+                        prefsRepo.updateSettings { settings ->
+                            if (credentialId in settings.unlinkedPasskeyHistory) {
+                                settings.copy(unlinkedPasskeyHistory = settings.unlinkedPasskeyHistory - credentialId)
+                            } else settings
+                        }
+                        if (_uiState.value.isAuthPassed) {
+                            _uiState.update { it.copy(hapticConfirmNonce = it.hapticConfirmNonce + 1) }
+                            showAlert(AppStringsRegistry.current.toastPasskeyDeleted, isBottom = false, severity = AlertSeverity.SUCCESS)
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // 锁屏临界点或存储异常时不闪退
+                }
+            }
+        }
+    }
+
+    fun clearAllPasskeys() {
+        viewModelScope.launch {
+            passkeyMutationMutex.withLock {
+                try {
+                    val cleared = vaultRepo.clearAllPasskeys()
+                    if (cleared > 0) {
+                        prefsRepo.updateSettings { settings ->
+                            if (settings.unlinkedPasskeyHistory.isNotEmpty()) {
+                                settings.copy(unlinkedPasskeyHistory = emptyMap())
+                            } else settings
+                        }
+                        if (_uiState.value.isAuthPassed) {
+                            _uiState.update {
+                                it.copy(
+                                    showPasskeyDetailDrawer = false,
+                                    passkeyDetailAccentHex = null,
+                                    hapticConfirmNonce = it.hapticConfirmNonce + 1
+                                )
+                            }
+                            showAlert(AppStringsRegistry.current.toastPasskeyClearedAll, isBottom = false, severity = AlertSeverity.SUCCESS)
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // 锁屏临界点或存储异常时不闪退
+                }
+            }
+        }
+    }
+
     fun applyGeneratedPasswordToEditor(password: String) {
         _uiState.update {
             it.copy(
                 editorDraft = (it.editorDraft ?: EditorDraft(editingNoteId = it.editingNoteId)).copy(password = password),
                 showPasswordGenDrawer = false,
-                passwordGenAccentHex = null
+                passwordGenAccentHex = null,
+                generatedPasswordNonce = it.generatedPasswordNonce + 1L
             )
         }
     }
@@ -794,6 +1023,9 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                         hasTotpConfigDraft = false,
                         totpConfigDraftUri = null,
                         totpConfigDraftPoolId = null,
+                        showPasskeyDetailDrawer = false,
+                        passkeyDetailAccentHex = null,
+                        generatedPasswordNonce = 0L,
                         showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
                             isDefaultPin = it.isDefaultPin,
                             hasCompletedFirstSetup = hasCompletedFirstSetupCached,
@@ -820,40 +1052,52 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     fun confirmDeleteNote() {
         val id = _uiState.value.deleteConfirmNoteId ?: return
         viewModelScope.launch {
-            try {
-                vaultRepo.deleteNote(id)
-                val hasEntries = withContext(Dispatchers.IO) { db.vaultDao().hasActiveEntries() }
-                hasActiveEntriesCached = hasEntries
-                _uiState.update {
-                    it.copy(
-                        deleteConfirmNoteId = null,
-                        isEditorOpen = false,
-                        editingNoteId = null,
-                        editorUris = emptyList(),
-                        editorTotpUri = null,
-                        editorPoolTotpId = null,
-                        editorDraft = null,
-                        showAutofillBindingDialog = false,
-                        autofillBindingAccentHex = null,
-                        autofillBindingDraftUris = null,
-                        showTotpConfigDrawer = false,
-                        totpConfigAccentHex = null,
-                        hasTotpConfigDraft = false,
-                        totpConfigDraftUri = null,
-                        totpConfigDraftPoolId = null,
-                        showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
-                            isDefaultPin = it.isDefaultPin,
-                            hasCompletedFirstSetup = hasCompletedFirstSetupCached,
-                            hasActiveEntries = hasEntries
+            passkeyMutationMutex.withLock {
+                try {
+                    vaultRepo.deleteNote(id)
+                    prefsRepo.updateSettings { settings ->
+                        if (settings.unlinkedPasskeyHistory.values.any { v -> v == id }) {
+                            settings.copy(
+                                unlinkedPasskeyHistory = settings.unlinkedPasskeyHistory.filterValues { v -> v != id }
+                            )
+                        } else settings
+                    }
+                    val hasEntries = withContext(Dispatchers.IO) { db.vaultDao().hasActiveEntries() }
+                    hasActiveEntriesCached = hasEntries
+                    _uiState.update {
+                        it.copy(
+                            deleteConfirmNoteId = null,
+                            isEditorOpen = false,
+                            editingNoteId = null,
+                            editorUris = emptyList(),
+                            editorTotpUri = null,
+                            editorPoolTotpId = null,
+                            editorDraft = null,
+                            showAutofillBindingDialog = false,
+                            autofillBindingAccentHex = null,
+                            autofillBindingDraftUris = null,
+                            showTotpConfigDrawer = false,
+                            totpConfigAccentHex = null,
+                            hasTotpConfigDraft = false,
+                            totpConfigDraftUri = null,
+                            totpConfigDraftPoolId = null,
+                            showPasskeyDetailDrawer = false,
+                            passkeyDetailAccentHex = null,
+                            generatedPasswordNonce = 0L,
+                            showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
+                                isDefaultPin = it.isDefaultPin,
+                                hasCompletedFirstSetup = hasCompletedFirstSetupCached,
+                                hasActiveEntries = hasEntries
+                            )
                         )
-                    )
+                    }
+                    autoLock.onSceneChanged(_uiState.value.isAuthPassed, false)
+                    showAlert(AppStringsRegistry.current.toastAccountDeleted, isBottom = true, severity = AlertSeverity.SUCCESS)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // 锁屏临界点或存储异常时不闪退
                 }
-                autoLock.onSceneChanged(_uiState.value.isAuthPassed, false)
-                showAlert(AppStringsRegistry.current.toastAccountDeleted, isBottom = true, severity = AlertSeverity.SUCCESS)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // 锁屏临界点或存储异常时不闪退
             }
         }
     }
@@ -990,27 +1234,36 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
         options: com.jc.laclave.core.crypto.BackupExportOptions = com.jc.laclave.core.crypto.BackupExportOptions(),
         onFallbackCreateFile: (suggestedName: String) -> Unit
     ) {
-        viewModelScope.launch {
+        if (activeBackupCryptoJob?.isActive == true) return
+        activeBackupCryptoJob = viewModelScope.launch {
             if (!exportPayloadMutex.tryLock()) return@launch
             try {
                 _uiState.update { it.copy(cryptoDialog = it.cryptoDialog.copy(isProcessing = true)) }
                 val pwdChars = password.toCharArray()
                 try {
                     val snapshot = _uiState.value
+                    val passkeyBackupItems = if (options.includePasskeys) {
+                        vaultRepo.exportPasskeyBackupItems()
+                    } else {
+                        emptyList()
+                    }
                     val payload = withContext(Dispatchers.Default) {
                         BackupCryptoService.exportModernBackup(
                             notes = snapshot.notes,
                             password = pwdChars,
                             options = options,
                             poolTotpUris = snapshot.importedTotps.map { it.uri },
-                            quickTotpOrderKeys = snapshot.settings.totpQuickOrder
+                            quickTotpOrderKeys = snapshot.settings.totpQuickOrder,
+                            passkeys = passkeyBackupItems
                         )
                     }
+                    if (!_uiState.value.isAuthPassed) return@launch
                     val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
                     val fileName = "LaClave_$today.laclave"
                     val savedDirect = withContext(Dispatchers.IO) {
                         PublicBackupStorage.saveBackupToDocuments(context, fileName, payload)
                     }
+                    if (!_uiState.value.isAuthPassed) return@launch
                     if (savedDirect) {
                         _uiState.update {
                             it.copy(
@@ -1024,6 +1277,8 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                         autoLock.isSystemIntentActive = true
                         onFallbackCreateFile(fileName)
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     showAlert(AppStringsRegistry.current.toastExportFailed(e.message ?: "Error"), isBottom = true, severity = AlertSeverity.ERROR)
                     _uiState.update { it.copy(cryptoDialog = it.cryptoDialog.copy(isProcessing = false)) }
@@ -1580,8 +1835,9 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun executeImportBackup(password: String) {
+        if (activeBackupCryptoJob?.isActive == true) return
         val raw = _uiState.value.cryptoDialog.importRawPayload
-        viewModelScope.launch {
+        activeBackupCryptoJob = viewModelScope.launch {
             if (!exportPayloadMutex.tryLock()) return@launch
             try {
                 _uiState.update { it.copy(cryptoDialog = it.cryptoDialog.copy(isProcessing = true)) }
@@ -1593,7 +1849,28 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                     if (!_uiState.value.isAuthPassed) return@launch
 
                     val restoredPoolConfigs = res.poolTotpUris.mapNotNull { OtpAuthParser.parseOtpAuthUri(it) }
-                    vaultRepo.restoreBackupAtomically(res.notes, restoredPoolConfigs)
+                    val (_, restoredPasskeyCount) = vaultRepo.restoreBackupAtomicallyDetailed(
+                        res.notes,
+                        restoredPoolConfigs,
+                        res.passkeys
+                    )
+                    if (!_uiState.value.isAuthPassed) return@launch
+
+                    // 备份恢复后剪枝 unlinkedPasskeyHistory，剔除已重新绑定或失效的脏映射
+                    passkeyMutationMutex.withLock {
+                        if (!_uiState.value.isAuthPassed) return@withLock
+                        val currentPasskeysById = vaultRepo.passkeys.value.associateBy { it.credentialId }
+                        val validNoteIds = vaultRepo.notes.value.map { it.id }.toHashSet()
+                        prefsRepo.updateSettings { settings ->
+                            val cleaned = settings.unlinkedPasskeyHistory.filter { (credId, targetEntryId) ->
+                                val pk = currentPasskeysById[credId]
+                                pk != null && pk.entryId == null && targetEntryId in validNoteIds
+                            }
+                            if (cleaned != settings.unlinkedPasskeyHistory) {
+                                settings.copy(unlinkedPasskeyHistory = cleaned)
+                            } else settings
+                        }
+                    }
 
                     if (res.quickTotpOrderKeys.isNotEmpty()) {
                         val existingOrder = _uiState.value.settings.totpQuickOrder
@@ -1603,12 +1880,12 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
 
-                    if (res.notes.isNotEmpty() || restoredPoolConfigs.isNotEmpty()) {
+                    if (res.notes.isNotEmpty() || restoredPoolConfigs.isNotEmpty() || restoredPasskeyCount > 0) {
                         if (!hasCompletedFirstSetupCached) {
                             prefsRepo.markFirstSetupCompleted()
                             hasCompletedFirstSetupCached = true
                         }
-                        if (res.notes.isNotEmpty()) {
+                        if (res.notes.isNotEmpty() || restoredPasskeyCount > 0) {
                             hasActiveEntriesCached = true
                         }
                     }
@@ -1635,12 +1912,18 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                     val s = AppStringsRegistry.current
-                    val toastMsg = if (res.version == 1) {
-                        s.toastRestoreV1Success(res.notes.size)
-                    } else {
-                        s.toastRestoreV2Success(res.notes.size, totpCount)
+                    val toastMsg = when {
+                        res.version == 1 -> s.toastRestoreV1Success(res.notes.size)
+                        restoredPasskeyCount > 0 -> s.toastRestoreV2WithPasskeySuccess(
+                            res.notes.size,
+                            totpCount,
+                            restoredPasskeyCount
+                        )
+                        else -> s.toastRestoreV2Success(res.notes.size, totpCount)
                     }
                     showAlert(toastMsg, isBottom = true, durationMs = 4500L, severity = AlertSeverity.SUCCESS)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     _uiState.update { it.copy(cryptoDialog = it.cryptoDialog.copy(isProcessing = false)) }
                     showAlert(AppStringsRegistry.current.toastDecryptFailed(e.message ?: ""), isBottom = true, severity = AlertSeverity.ERROR)
@@ -1656,6 +1939,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     fun openThirdPartyImportDialog() {
         activeThirdPartyImportJob?.cancel()
         activeThirdPartyImportJob = null
+        clearPendingThirdPartyImportStaging()
         _uiState.update {
             it.copy(
                 thirdPartyImportDialog = ThirdPartyImportDialogState(
@@ -1670,12 +1954,14 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     fun closeThirdPartyImportDialog() {
         activeThirdPartyImportJob?.cancel()
         activeThirdPartyImportJob = null
+        clearPendingThirdPartyImportStaging()
         _uiState.update { it.copy(thirdPartyImportDialog = ThirdPartyImportDialogState()) }
     }
 
     fun backToThirdPartySourcePicker() {
         activeThirdPartyImportJob?.cancel()
         activeThirdPartyImportJob = null
+        clearPendingThirdPartyImportStaging()
         _uiState.update {
             it.copy(
                 thirdPartyImportDialog = it.thirdPartyImportDialog.copy(
@@ -1699,8 +1985,10 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
         uri: android.net.Uri,
         source: com.jc.laclave.data.parser.ThirdPartyVaultSource
     ) {
-        activeThirdPartyImportJob?.cancel()
+        val prevJob = activeThirdPartyImportJob
+        prevJob?.cancel()
         activeThirdPartyImportJob = viewModelScope.launch {
+            prevJob?.join()
             if (!thirdPartyImportMutex.tryLock()) return@launch
             try {
                 _uiState.update {
@@ -1720,26 +2008,32 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                             val out = java.io.ByteArrayOutputStream()
                             val buf = ByteArray(8192)
                             var total = 0
-                            while (true) {
-                                val remaining = (maxAllowed + 1) - total
-                                val read = input.read(buf, 0, minOf(buf.size, remaining))
-                                if (read <= 0) break
-                                total += read
-                                if (total > maxAllowed) {
-                                    throw IllegalArgumentException(AppStringsRegistry.current.toastFileTooLarge("10MB"))
+                            try {
+                                while (true) {
+                                    val remaining = (maxAllowed + 1) - total
+                                    val read = input.read(buf, 0, minOf(buf.size, remaining))
+                                    if (read <= 0) break
+                                    total += read
+                                    if (total > maxAllowed) {
+                                        throw IllegalArgumentException(AppStringsRegistry.current.toastFileTooLarge("10MB"))
+                                    }
+                                    out.write(buf, 0, read)
                                 }
-                                out.write(buf, 0, read)
+                                out.toByteArray()
+                            } finally {
+                                AesGcmCipher.wipe(buf)
                             }
-                            out.toByteArray()
                         } ?: throw IllegalArgumentException(AppStringsRegistry.current.toastReadFileFailed)
                     }
                     if (!_uiState.value.isAuthPassed) return@launch
                     val existingNotes = _uiState.value.notes
+                    val existingPasskeyIds = _uiState.value.passkeys.map { it.credentialId }.toHashSet()
                     val outcome = withContext(Dispatchers.Default) {
                         com.jc.laclave.data.parser.ThirdPartyVaultImportService.parseAndPrepare(
                             rawBytes = bytes!!,
                             existingNotes = existingNotes,
-                            source = source
+                            source = source,
+                            existingPasskeyIds = existingPasskeyIds
                         )
                     }
                     if (!_uiState.value.isAuthPassed) return@launch
@@ -1747,6 +2041,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                     when (outcome) {
                         is com.jc.laclave.data.parser.ThirdPartyVaultImportOutcome.Success -> {
                             if (outcome.totalActionableCount == 0) {
+                                clearPendingThirdPartyImportStaging()
                                 _uiState.update {
                                     it.copy(thirdPartyImportDialog = it.thirdPartyImportDialog.copy(isProcessing = false))
                                 }
@@ -1756,13 +2051,18 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                                 )
                                 showAlert(msg, isBottom = true, durationMs = 4000L, severity = AlertSeverity.INFO)
                             } else {
+                                // 明文账密与私钥严格仅暂存于 ViewModel 私有字段，UI State 仅持有脱敏计数与预览项
+                                pendingThirdPartyNewNotes = outcome.newNotes
+                                pendingThirdPartyEnrichedNotes = outcome.enrichedNotes
+                                pendingThirdPartyPasskeys = outcome.passkeys
+                                thirdPartyImportSessionId++
                                 _uiState.update {
                                     it.copy(
                                         thirdPartyImportDialog = it.thirdPartyImportDialog.copy(
                                             isOpen = true,
                                             step = ThirdPartyImportDialogStep.PREVIEW,
                                             isProcessing = false,
-                                            previewResult = outcome
+                                            previewResult = outcome.sanitizedForUi()
                                         )
                                     )
                                 }
@@ -1770,6 +2070,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                         }
 
                         is com.jc.laclave.data.parser.ThirdPartyVaultImportOutcome.UnsupportedEncrypted -> {
+                            clearPendingThirdPartyImportStaging()
                             _uiState.update {
                                 it.copy(thirdPartyImportDialog = it.thirdPartyImportDialog.copy(isProcessing = false))
                             }
@@ -1779,6 +2080,7 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    clearPendingThirdPartyImportStaging()
                     _uiState.update {
                         it.copy(thirdPartyImportDialog = it.thirdPartyImportDialog.copy(isProcessing = false))
                     }
@@ -1798,28 +2100,44 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun confirmThirdPartyImport() {
+        if (activeThirdPartyImportJob?.isActive == true) return
         val preview = _uiState.value.thirdPartyImportDialog.previewResult ?: return
-        viewModelScope.launch {
+        val sessionSnapshot = thirdPartyImportSessionId
+        val stagedNew = pendingThirdPartyNewNotes
+        val stagedEnriched = pendingThirdPartyEnrichedNotes
+        val stagedPasskeys = pendingThirdPartyPasskeys
+        activeThirdPartyImportJob = viewModelScope.launch {
             if (!thirdPartyImportMutex.tryLock()) return@launch
             try {
+                if (!_uiState.value.isAuthPassed || sessionSnapshot != thirdPartyImportSessionId) return@launch
                 _uiState.update {
                     it.copy(thirdPartyImportDialog = it.thirdPartyImportDialog.copy(isProcessing = true))
                 }
                 try {
+                    val toMerge = stagedNew + stagedEnriched
+                    val resolvedRecords = stagedPasskeys.map { staged ->
+                        staged.record.copy(entryId = staged.ownerNoteId)
+                    }
+                    val importedPasskeyCount = vaultRepo.importThirdPartyVaultAtomically(
+                        importedNotes = toMerge,
+                        passkeyRecords = resolvedRecords
+                    )
                     if (!_uiState.value.isAuthPassed) return@launch
-                    val toMerge = preview.newNotes + preview.enrichedNotes
-                    vaultRepo.mergeImportedNotes(toMerge)
-                    if (toMerge.isNotEmpty()) {
+
+                    if (toMerge.isNotEmpty() || importedPasskeyCount > 0) {
                         if (!hasCompletedFirstSetupCached) {
                             prefsRepo.markFirstSetupCompleted()
                             hasCompletedFirstSetupCached = true
                         }
                         hasActiveEntriesCached = true
                     }
+                    clearPendingThirdPartyImportStaging()
                     _uiState.update {
                         it.copy(
                             thirdPartyImportDialog = ThirdPartyImportDialogState(),
-                            hapticConfirmNonce = it.hapticConfirmNonce + 1,
+                            hapticConfirmNonce = if (toMerge.isNotEmpty() || importedPasskeyCount > 0) {
+                                it.hapticConfirmNonce + 1
+                            } else it.hapticConfirmNonce,
                             showDefaultPinHint = AppPreferencesRepo.shouldShowDefaultPinHint(
                                 isDefaultPin = it.isDefaultPin,
                                 hasCompletedFirstSetup = hasCompletedFirstSetupCached,
@@ -1827,23 +2145,39 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
                             )
                         )
                     }
-                    val msg = AppStringsRegistry.current.toastThirdPartyImportSuccess(
-                        newCount = preview.newNotes.size,
-                        enrichedCount = preview.enrichedNotes.size,
-                        totpCount = preview.totpCount
-                    )
-                    showAlert(msg, isBottom = true, durationMs = 4500L, severity = AlertSeverity.SUCCESS)
-                } catch (e: Exception) {
-                    _uiState.update {
-                        it.copy(thirdPartyImportDialog = it.thirdPartyImportDialog.copy(isProcessing = false))
+                    if (toMerge.isEmpty() && importedPasskeyCount == 0) {
+                        val infoMsg = AppStringsRegistry.current.toastThirdPartyEmptyOrSkipped(
+                            duplicateCount = preview.duplicateCount,
+                            skippedNonLoginCount = preview.skippedNonLoginCount
+                        )
+                        showAlert(infoMsg, isBottom = true, durationMs = 4000L, severity = AlertSeverity.INFO)
+                    } else {
+                        val msg = AppStringsRegistry.current.toastThirdPartyImportSuccess(
+                            newCount = stagedNew.size,
+                            enrichedCount = stagedEnriched.size,
+                            totpCount = preview.totpCount,
+                            passkeyCount = importedPasskeyCount
+                        )
+                        showAlert(msg, isBottom = true, durationMs = 4500L, severity = AlertSeverity.SUCCESS)
                     }
-                    showAlert(
-                        AppStringsRegistry.current.toastThirdPartySaveFailed(e.message ?: "Storage error"),
-                        isBottom = true,
-                        severity = AlertSeverity.ERROR
-                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (_uiState.value.isAuthPassed) {
+                        _uiState.update {
+                            it.copy(thirdPartyImportDialog = it.thirdPartyImportDialog.copy(isProcessing = false))
+                        }
+                        showAlert(
+                            AppStringsRegistry.current.toastThirdPartySaveFailed(e.message ?: "Storage error"),
+                            isBottom = true,
+                            severity = AlertSeverity.ERROR
+                        )
+                    }
                 }
             } finally {
+                if (!_uiState.value.thirdPartyImportDialog.isOpen) {
+                    clearPendingThirdPartyImportStaging()
+                }
                 thirdPartyImportMutex.unlock()
             }
         }
@@ -1913,6 +2247,45 @@ class LaClaveViewModel(application: Application) : AndroidViewModel(application)
     fun setShowTotpManagementDialog(show: Boolean) = _uiState.update { it.copy(showTotpManagementDialog = show) }
 
     private var isTotpMutating = false
+    private var lastHotpIncrementElapsedMs = 0L
+
+    fun incrementHotpCounter(fingerprint: String) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (isTotpMutating || nowElapsed - lastHotpIncrementElapsedMs < 500L) return
+        lastHotpIncrementElapsedMs = nowElapsed
+        isTotpMutating = true
+        viewModelScope.launch {
+            try {
+                val nextCounterFromDb = vaultRepo.incrementHotpCounter(fingerprint)
+                _uiState.update { st ->
+                    val advanceIfMatch = { raw: String? ->
+                        val parsed = raw?.takeIf { it.isNotBlank() }?.let { OtpAuthParser.parseOtpAuthUri(it) }
+                        if (parsed != null && parsed.isHotp && TotpExchangeService.secretFingerprint(parsed) == fingerprint) {
+                            val target = nextCounterFromDb
+                                ?: if (parsed.counter < Long.MAX_VALUE) parsed.counter + 1L else parsed.counter
+                            OtpAuthParser.toCanonicalUri(parsed.copy(counter = target))
+                        } else {
+                            raw
+                        }
+                    }
+                    val nextEditorTotp = advanceIfMatch(st.editorTotpUri)
+                    val nextDraftTotp = advanceIfMatch(st.editorDraft?.totpUri)
+                    val nextConfigTotp = advanceIfMatch(st.totpConfigDraftUri)
+                    st.copy(
+                        editorTotpUri = nextEditorTotp,
+                        editorDraft = st.editorDraft?.copy(totpUri = nextDraftTotp),
+                        totpConfigDraftUri = nextConfigTotp
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 锁屏临界点或存储异常时不闪退
+            } finally {
+                isTotpMutating = false
+            }
+        }
+    }
 
     fun deleteManagedTotp(fingerprint: String, orderKey: String) {
         if (isTotpMutating) return

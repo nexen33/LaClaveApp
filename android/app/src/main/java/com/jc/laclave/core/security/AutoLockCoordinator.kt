@@ -6,9 +6,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 自动锁定与自动退出调度引擎 (100% 复刻 v1.1.5 规则):
- * - 切后台超过 8 秒回前台自动锁定 (系统文件选择器 Intent 期间豁免)
- * - 前台无操作锁定：新建密码抽屉展开时 60 秒，其余场景 40 秒
+ * 自动锁定与自动退出调度引擎：
+ * - 切后台超过自定义阈值（默认 8 秒，范围 5–60 秒）自动锁定（系统文件选择器等外部 Intent 期间豁免）
+ * - 前台无操作锁定：自定义阈值（默认 40 秒，范围 10–180 秒）；新建密码抽屉在设定 < 60 秒时维持 60 秒宽容基线
  * - 前台超时锁定后若 10 秒内无重新解锁操作，触发自动退出
  */
 class AutoLockCoordinator(
@@ -18,8 +18,15 @@ class AutoLockCoordinator(
     private val onAutoExit: () -> Unit
 ) {
     companion object {
-        const val BACKGROUND_LOCK_TIMEOUT_MS = 8_000L
-        const val INACTIVITY_DEFAULT_MS = 40_000L
+        const val MIN_FOREGROUND_SECONDS = 10
+        const val MAX_FOREGROUND_SECONDS = 180
+        const val DEFAULT_FOREGROUND_SECONDS = 40
+        const val MIN_BACKGROUND_SECONDS = 5
+        const val MAX_BACKGROUND_SECONDS = 60
+        const val DEFAULT_BACKGROUND_SECONDS = 8
+
+        const val BACKGROUND_LOCK_TIMEOUT_MS = DEFAULT_BACKGROUND_SECONDS * 1_000L
+        const val INACTIVITY_DEFAULT_MS = DEFAULT_FOREGROUND_SECONDS * 1_000L
         const val INACTIVITY_NEW_ENTRY_MS = 60_000L
         const val POST_LOCK_AUTO_EXIT_MS = 10_000L
         private const val ACTIVITY_DEBOUNCE_MS = 500L
@@ -32,7 +39,32 @@ class AutoLockCoordinator(
     private var lastUserActivityMs: Long = 0L
 
     @Volatile
+    var foregroundTimeoutMs: Long = INACTIVITY_DEFAULT_MS
+        private set
+
+    @Volatile
+    var backgroundTimeoutMs: Long = BACKGROUND_LOCK_TIMEOUT_MS
+        private set
+
+    @Volatile
     var isSystemIntentActive: Boolean = false
+
+    fun updateTimeouts(
+        foregroundSeconds: Int,
+        backgroundSeconds: Int,
+        isAuthenticated: Boolean,
+        isNewEntryDrawerOpen: Boolean
+    ) {
+        val nextFgMs = foregroundSeconds.coerceIn(MIN_FOREGROUND_SECONDS, MAX_FOREGROUND_SECONDS) * 1_000L
+        val nextBgMs = backgroundSeconds.coerceIn(MIN_BACKGROUND_SECONDS, MAX_BACKGROUND_SECONDS) * 1_000L
+        val fgChanged = foregroundTimeoutMs != nextFgMs
+        foregroundTimeoutMs = nextFgMs
+        backgroundTimeoutMs = nextBgMs
+        if (fgChanged && isAuthenticated && backgroundTimestampMs == 0L) {
+            lastUserActivityMs = clock()
+            scheduleInactivityLock(isNewEntryDrawerOpen)
+        }
+    }
 
     fun onUnlocked(isNewEntryDrawerOpen: Boolean) {
         autoExitJob?.cancel()
@@ -66,9 +98,10 @@ class AutoLockCoordinator(
         inactivityJob?.cancel()
         autoExitJob?.cancel()
         backgroundLockJob?.cancel()
+        val bgTimeoutMs = backgroundTimeoutMs
         backgroundLockJob = if (!isSystemIntentActive) {
             scope.launch {
-                delay(BACKGROUND_LOCK_TIMEOUT_MS)
+                delay(bgTimeoutMs)
                 if (!isSystemIntentActive && backgroundTimestampMs > 0L) {
                     backgroundTimestampMs = 0L
                     onLockedCleanup()
@@ -80,12 +113,15 @@ class AutoLockCoordinator(
         }
     }
 
-    fun onAppForeground() {
+    fun onAppForeground(
+        isAuthenticated: Boolean = false,
+        isNewEntryDrawerOpen: Boolean = false
+    ) {
         backgroundLockJob?.cancel()
         backgroundLockJob = null
         val elapsed = if (backgroundTimestampMs > 0L) clock() - backgroundTimestampMs else 0L
         val shouldLock = backgroundTimestampMs > 0L &&
-            elapsed > BACKGROUND_LOCK_TIMEOUT_MS &&
+            elapsed > backgroundTimeoutMs &&
             !isSystemIntentActive
 
         backgroundTimestampMs = 0L
@@ -94,6 +130,9 @@ class AutoLockCoordinator(
         if (shouldLock) {
             onLockedCleanup()
             onLock(false)
+        } else if (isAuthenticated) {
+            lastUserActivityMs = clock()
+            scheduleInactivityLock(isNewEntryDrawerOpen)
         }
     }
 
@@ -108,7 +147,11 @@ class AutoLockCoordinator(
 
     private fun scheduleInactivityLock(isNewEntryDrawerOpen: Boolean) {
         inactivityJob?.cancel()
-        val timeoutMs = if (isNewEntryDrawerOpen) INACTIVITY_NEW_ENTRY_MS else INACTIVITY_DEFAULT_MS
+        val timeoutMs = if (isNewEntryDrawerOpen) {
+            maxOf(foregroundTimeoutMs, INACTIVITY_NEW_ENTRY_MS)
+        } else {
+            foregroundTimeoutMs
+        }
         inactivityJob = scope.launch {
             delay(timeoutMs)
             onLock(true)

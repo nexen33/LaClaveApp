@@ -1,11 +1,14 @@
 package com.jc.laclave.ui.settings
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.autofill.AutofillManager
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -18,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AssignmentReturned
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChatBubble
@@ -65,6 +70,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.PlaylistRemove
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.TextFields
@@ -88,18 +94,22 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -108,18 +118,23 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jc.laclave.core.security.AutoLockCoordinator
 import com.jc.laclave.core.security.BiometricAuthHelper
 import com.jc.laclave.core.security.BiometricHardwareType
 import com.jc.laclave.data.prefs.AppSettings
 import com.jc.laclave.ui.auth.FaceIdIcon
 import com.jc.laclave.ui.components.AutoCopyIcon
+import com.jc.laclave.ui.components.BackgroundAutoLockIcon
+import com.jc.laclave.ui.components.ForegroundAutoLockIcon
 import com.jc.laclave.ui.components.GitHubMarkIcon
 import com.jc.laclave.ui.components.LaClaveConfirmDialog
+import com.jc.laclave.ui.components.LaClaveHaptics
 import com.jc.laclave.ui.components.LaClaveSegmentedControl
 import com.jc.laclave.ui.components.LaClaveSwitch
 import com.jc.laclave.ui.components.OpenFormatExportIcon
 import com.jc.laclave.ui.components.SettingsPaletteIcon
 import com.jc.laclave.ui.components.ThirdPartyImportIcon
+import com.jc.laclave.ui.components.PasskeyBadgeIcon
 import com.jc.laclave.ui.components.TotpBadgeIcon
 import com.jc.laclave.ui.components.jellyClickable
 import com.jc.laclave.ui.i18n.AppLanguage
@@ -139,6 +154,7 @@ private const val SETTINGS_OFFICIAL_RELEASES_URL = "https://github.com/nexen33/L
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    hasStoredPasskeys: Boolean = false,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRequestReassignColors: () -> Unit,
     onRequestDisableBio: () -> Unit,
@@ -150,11 +166,13 @@ fun SettingsScreen(
     onOpenTotpExport: () -> Unit = {},
     onOpenTotpImport: () -> Unit = {},
     onOpenTotpManagement: () -> Unit = {},
+    onOpenPasskeyManagement: () -> Unit = {},
     onRequestChangePinStandard: (Int) -> Unit,
     onRequestChangePin: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenAutofillGuide: () -> Unit = {},
     onBeforeExternalJump: () -> Unit,
+    onCancelExternalJump: () -> Unit = {},
     onShowAlert: (String, Boolean, AlertSeverity) -> Unit
 ) {
     val isDark = settings.themeMode == "dark"
@@ -380,6 +398,7 @@ fun SettingsScreen(
                 context.getSystemService(AutofillManager::class.java)
             } else null
         }
+        val supportsPasskey = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         var isAutofillServiceEnabled by remember {
             mutableStateOf(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -387,6 +406,10 @@ fun SettingsScreen(
                 } else false
             )
         }
+        var isPasskeySystemEnabled by remember {
+            mutableStateOf(if (supportsPasskey) queryPasskeySystemEnabled(context) else false)
+        }
+        val isServiceEnabled = isAutofillServiceEnabled || (supportsPasskey && isPasskeySystemEnabled)
         val serviceRequiredHint = { onShowAlert(s.settingsAutofillEnableFirstToast, false, AlertSeverity.INFO) }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -395,13 +418,15 @@ fun SettingsScreen(
             DisposableEffect(lifecycleOwner, autofillManager) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
-                        val actual = runCatching {
+                        val actualAutofill = runCatching {
                             autofillManager?.hasEnabledAutofillServices() == true
                         }.getOrDefault(false)
-                        isAutofillServiceEnabled = actual
+                        isAutofillServiceEnabled = actualAutofill
+                        val actualPasskey = if (supportsPasskey) queryPasskeySystemEnabled(context) else false
+                        isPasskeySystemEnabled = actualPasskey
                         if (pendingDisableVerification) {
                             pendingDisableVerification = false
-                            if (actual) {
+                            if (actualAutofill || actualPasskey) {
                                 onShowAlert(s.settingsAutofillDisableFailToast, false, AlertSeverity.ERROR)
                             }
                         }
@@ -414,7 +439,7 @@ fun SettingsScreen(
             val supportsInline = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
             SettingsGroup(
-                title = s.settingsGroupAutofill,
+                title = if (supportsPasskey) s.settingsGroupAutofillPasskey else s.settingsGroupAutofill,
                 groupId = SettingsGroupId.AUTOFILL,
                 paletteMode = paletteMode,
                 isDark = isDark,
@@ -448,9 +473,13 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.width(15.dp))
                         Column(modifier = Modifier.langTextFade()) {
-                            Text(s.settingsAutofillService, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+                            Text(
+                                text = if (supportsPasskey) s.settingsAutofillPasskeyService else s.settingsAutofillService,
+                                fontSize = dimens.textBase,
+                                fontWeight = LaClaveBoldWeight
+                            )
                             AnimatedContent(
-                                targetState = isAutofillServiceEnabled,
+                                targetState = isServiceEnabled,
                                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
                                 label = "autofill_service_subtitle"
                             ) { enabled ->
@@ -468,7 +497,7 @@ fun SettingsScreen(
                     }
 
                     LaClaveSwitch(
-                        checked = isAutofillServiceEnabled,
+                        checked = isServiceEnabled,
                         activeColor = groupAccent,
                         isDark = isDark,
                         preAdaptedColor = true,
@@ -476,32 +505,65 @@ fun SettingsScreen(
                             if (wantEnable) {
                                 pendingDisableVerification = false
                                 onBeforeExternalJump()
-                                try {
-                                    val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
-                                        .setData(Uri.parse("package:${context.packageName}"))
-                                    context.startActivity(intent)
-                                } catch (_: ActivityNotFoundException) {
-                                    onShowAlert(s.settingsAutofillOpenSettingsFailToast, false, AlertSeverity.ERROR)
-                                }
-                            } else {
-                                // 优先尝试 API 26+ 原生自降权关闭，若被 OEM 系统拦截再回退跳转设置页核验
-                                runCatching { autofillManager?.disableAutofillServices() }
-                                val stillEnabled = runCatching {
-                                    autofillManager?.hasEnabledAutofillServices() == true
-                                }.getOrDefault(true)
-                                if (!stillEnabled) {
-                                    pendingDisableVerification = false
-                                    isAutofillServiceEnabled = false
+                                if (supportsPasskey) {
+                                    when (launchPasskeySystemSettings(context, forDisable = false)) {
+                                        PasskeySettingsLaunchResult.DIRECT_OPENED -> Unit
+                                        PasskeySettingsLaunchResult.FALLBACK_GENERAL_SETTINGS -> {
+                                            onShowAlert(s.settingsPasskeyOpenSettingsFailToast, false, AlertSeverity.INFO)
+                                        }
+                                        PasskeySettingsLaunchResult.FAILED -> {
+                                            onCancelExternalJump()
+                                            onShowAlert(s.settingsPasskeyOpenSettingsFailToast, false, AlertSeverity.ERROR)
+                                        }
+                                    }
                                 } else {
-                                    pendingDisableVerification = true
-                                    onBeforeExternalJump()
-                                    try {
+                                    val launched = runCatching {
                                         val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
                                             .setData(Uri.parse("package:${context.packageName}"))
                                         context.startActivity(intent)
-                                    } catch (_: ActivityNotFoundException) {
+                                        true
+                                    }.getOrDefault(false)
+                                    if (!launched) {
+                                        onCancelExternalJump()
+                                        onShowAlert(s.settingsAutofillOpenSettingsFailToast, false, AlertSeverity.ERROR)
+                                    }
+                                }
+                            } else {
+                                // Android 14+ 系统不提供代码撤销 Passkey 权限的 API：若 Passkey 已授权直接跳系统页由用户切换，杜绝“App 显关但系统仍勾选”
+                                if (supportsPasskey && isPasskeySystemEnabled) {
+                                    pendingDisableVerification = false
+                                    onBeforeExternalJump()
+                                    when (launchPasskeySystemSettings(context, forDisable = true)) {
+                                        PasskeySettingsLaunchResult.DIRECT_OPENED -> Unit
+                                        PasskeySettingsLaunchResult.FALLBACK_GENERAL_SETTINGS -> {
+                                            onShowAlert(s.settingsPasskeyOpenSettingsFailToast, false, AlertSeverity.INFO)
+                                        }
+                                        PasskeySettingsLaunchResult.FAILED -> {
+                                            onCancelExternalJump()
+                                            onShowAlert(s.settingsPasskeyOpenSettingsFailToast, false, AlertSeverity.ERROR)
+                                        }
+                                    }
+                                } else {
+                                    // API < 34 或仅 Autofill 启用时优先自降权关闭，被拦截则回退系统页核验
+                                    runCatching { autofillManager?.disableAutofillServices() }
+                                    val stillEnabled = runCatching {
+                                        autofillManager?.hasEnabledAutofillServices() == true
+                                    }.getOrDefault(true)
+                                    if (!stillEnabled) {
                                         pendingDisableVerification = false
-                                        onShowAlert(s.settingsAutofillDisableFailToast, false, AlertSeverity.ERROR)
+                                        isAutofillServiceEnabled = false
+                                    } else {
+                                        pendingDisableVerification = true
+                                        onBeforeExternalJump()
+                                        try {
+                                            val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
+                                                .setData(Uri.parse("package:${context.packageName}"))
+                                            context.startActivity(intent)
+                                        } catch (_: ActivityNotFoundException) {
+                                            pendingDisableVerification = false
+                                            onCancelExternalJump()
+                                            onShowAlert(s.settingsAutofillDisableFailToast, false, AlertSeverity.ERROR)
+                                        }
                                     }
                                 }
                             }
@@ -578,6 +640,34 @@ fun SettingsScreen(
                         }
                     },
                     onCheckedChange = { v -> onUpdateSettings { it.copy(autofillCompatBrowserSaveEnabled = v) } }
+                )
+                if (supportsPasskey || hasStoredPasskeys) {
+                    SettingsDashedDivider(isDark)
+                    SettingActionRow(
+                        icon = PasskeyBadgeIcon,
+                        title = s.settingsPasskeyManage,
+                        subtitle = s.settingsPasskeyManageSub,
+                        isDark = isDark,
+                        onClick = onOpenPasskeyManagement
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+        } else if (hasStoredPasskeys) {
+            // Android 7.0–7.1 (API 24–25) 不支持系统自动填充，若恢复/导入过 Passkey 则独立露出管理入口
+            SettingsGroup(
+                title = s.settingsPasskeyManage,
+                groupId = SettingsGroupId.AUTOFILL,
+                paletteMode = paletteMode,
+                isDark = isDark
+            ) {
+                SettingActionRow(
+                    icon = PasskeyBadgeIcon,
+                    title = s.settingsPasskeyManage,
+                    subtitle = s.settingsPasskeyManageSub,
+                    isDark = isDark,
+                    onClick = onOpenPasskeyManagement
                 )
             }
 
@@ -718,6 +808,38 @@ fun SettingsScreen(
                 isDark = isDark,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(allowPasswordCopy = v) } }
             )
+            SettingsDivider(isDark)
+            SettingTimeoutStepperRow(
+                icon = ForegroundAutoLockIcon,
+                title = s.settingsForegroundAutoLock,
+                subtitle = s.settingsForegroundAutoLockSub,
+                valueSeconds = settings.foregroundAutoLockSeconds,
+                minSeconds = AutoLockCoordinator.MIN_FOREGROUND_SECONDS,
+                maxSeconds = AutoLockCoordinator.MAX_FOREGROUND_SECONDS,
+                repeatStartIntervalMs = 105L,
+                repeatMinIntervalMs = 25L,
+                groupAccent = groupAccent,
+                isDark = isDark,
+                onValueChange = { next ->
+                    onUpdateSettings { it.copy(foregroundAutoLockSeconds = next) }
+                }
+            )
+            SettingsDivider(isDark)
+            SettingTimeoutStepperRow(
+                icon = BackgroundAutoLockIcon,
+                title = s.settingsBackgroundAutoLock,
+                subtitle = s.settingsBackgroundAutoLockSub,
+                valueSeconds = settings.backgroundAutoLockSeconds,
+                minSeconds = AutoLockCoordinator.MIN_BACKGROUND_SECONDS,
+                maxSeconds = AutoLockCoordinator.MAX_BACKGROUND_SECONDS,
+                repeatStartIntervalMs = 115L,
+                repeatMinIntervalMs = 55L,
+                groupAccent = groupAccent,
+                isDark = isDark,
+                onValueChange = { next ->
+                    onUpdateSettings { it.copy(backgroundAutoLockSeconds = next) }
+                }
+            )
         }
 
         Spacer(Modifier.height(20.dp))
@@ -774,13 +896,17 @@ fun SettingsScreen(
                             footerScope.launch {
                                 delay(650L)
                                 onBeforeExternalJump()
-                                runCatching {
+                                val launched = runCatching {
                                     context.startActivity(
                                         Intent(
                                             Intent.ACTION_VIEW,
                                             Uri.parse(SETTINGS_OFFICIAL_RELEASES_URL)
                                         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     )
+                                    true
+                                }.getOrDefault(false)
+                                if (!launched) {
+                                    onCancelExternalJump()
                                 }
                                 isJumpingRelease = false
                             }
@@ -885,6 +1011,20 @@ private fun SettingsGroup(
 @Composable
 private fun SettingsDivider(isDark: Boolean) {
     HorizontalDivider(color = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFF0F0F0))
+}
+
+@Composable
+private fun SettingsDashedDivider(isDark: Boolean) {
+    val dashColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+    Canvas(modifier = Modifier.fillMaxWidth().height(1.dp)) {
+        drawLine(
+            color = dashColor,
+            start = Offset.Zero,
+            end = Offset(size.width, 0f),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+        )
+    }
 }
 
 @Composable
@@ -1291,4 +1431,294 @@ private fun LanguageDropdownRow(
             }
         }
     }
+}
+
+@Composable
+private fun SettingTimeoutStepperRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    valueSeconds: Int,
+    minSeconds: Int,
+    maxSeconds: Int,
+    repeatStartIntervalMs: Long,
+    repeatMinIntervalMs: Long,
+    groupAccent: Color,
+    isDark: Boolean,
+    onValueChange: (Int) -> Unit
+) {
+    val dimens = LocalLaClaveDimens.current
+    val neutralIconColor = settingsNeutralIconColor(isDark)
+    val subtitleColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = neutralIconColor,
+                modifier = Modifier.size(dimens.iconBase)
+            )
+            Spacer(Modifier.width(15.dp))
+            Column(modifier = Modifier.langTextFade()) {
+                Text(title, fontSize = dimens.textBase, fontWeight = LaClaveBoldWeight)
+                Text(subtitle, fontSize = dimens.textXs, color = subtitleColor)
+            }
+        }
+        ExemptLargeOnlyFontScale {
+            SettingsTimeoutStepper(
+                valueSeconds = valueSeconds,
+                minSeconds = minSeconds,
+                maxSeconds = maxSeconds,
+                repeatStartIntervalMs = repeatStartIntervalMs,
+                repeatMinIntervalMs = repeatMinIntervalMs,
+                accentColor = groupAccent,
+                isDark = isDark,
+                onValueChange = onValueChange
+            )
+        }
+    }
+}
+
+/**
+ * 与上方 4位/6位 分段控制器等宽等高（116x33dp）的自动锁定秒数步进器：
+ * - 左右两侧为与滑块同质感的 27x27dp 正方圆角加减键，极限态平滑置灰
+ * - 支持按跨度定制长按加速连发，步进后即时持久化并生效
+ */
+@Composable
+private fun SettingsTimeoutStepper(
+    valueSeconds: Int,
+    minSeconds: Int,
+    maxSeconds: Int,
+    repeatStartIntervalMs: Long,
+    repeatMinIntervalMs: Long,
+    accentColor: Color,
+    isDark: Boolean,
+    onValueChange: (Int) -> Unit
+) {
+    val exemptDimens = LocalLaClaveDimens.current
+    val view = LocalView.current
+    val s = LocalAppStrings.current
+    val trackColor = if (isDark) MaterialTheme.colorScheme.surfaceContainerLowest else Color(0xFFF5F5F5)
+    val thumbColor = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White
+    val borderColor = if (isDark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE5E5EA)
+    val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF8E8E93)
+
+    val safeValue = valueSeconds.coerceIn(minSeconds, maxSeconds)
+    val canDecrease = safeValue > minSeconds
+    val canIncrease = safeValue < maxSeconds
+    val minusInteraction = remember { MutableInteractionSource() }
+    val plusInteraction = remember { MutableInteractionSource() }
+    val minusPressed by minusInteraction.collectIsPressedAsState()
+    val plusPressed by plusInteraction.collectIsPressedAsState()
+
+    val latestValue = rememberUpdatedState(safeValue)
+    val latestOnValueChange = rememberUpdatedState(onValueChange)
+    var minusDidRepeat by remember { mutableStateOf(false) }
+    var plusDidRepeat by remember { mutableStateOf(false) }
+
+    LaunchedEffect(minusPressed) {
+        if (minusPressed) {
+            minusDidRepeat = false
+            delay(360L)
+            var intervalMs = repeatStartIntervalMs
+            while (latestValue.value > minSeconds) {
+                minusDidRepeat = true
+                val next = (latestValue.value - 1).coerceAtLeast(minSeconds)
+                LaClaveHaptics.tick(view)
+                latestOnValueChange.value(next)
+                delay(intervalMs)
+                intervalMs = (intervalMs - 6L).coerceAtLeast(repeatMinIntervalMs)
+            }
+        }
+    }
+    LaunchedEffect(plusPressed) {
+        if (plusPressed) {
+            plusDidRepeat = false
+            delay(360L)
+            var intervalMs = repeatStartIntervalMs
+            while (latestValue.value < maxSeconds) {
+                plusDidRepeat = true
+                val next = (latestValue.value + 1).coerceAtMost(maxSeconds)
+                LaClaveHaptics.tick(view)
+                latestOnValueChange.value(next)
+                delay(intervalMs)
+                intervalMs = (intervalMs - 6L).coerceAtLeast(repeatMinIntervalMs)
+            }
+        }
+    }
+
+    val minusIconTint by animateColorAsState(
+        targetValue = if (canDecrease) accentColor else mutedColor.copy(alpha = 0.35f),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "autolock_minus_tint"
+    )
+    val plusIconTint by animateColorAsState(
+        targetValue = if (canIncrease) accentColor else mutedColor.copy(alpha = 0.35f),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "autolock_plus_tint"
+    )
+    val minusScale by animateFloatAsState(
+        targetValue = if (minusPressed && canDecrease) 0.90f else 1f,
+        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+        label = "autolock_minus_scale"
+    )
+    val plusScale by animateFloatAsState(
+        targetValue = if (plusPressed && canIncrease) 0.90f else 1f,
+        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+        label = "autolock_plus_scale"
+    )
+
+    Row(
+        modifier = Modifier
+            .width(116.dp)
+            .height(33.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(trackColor)
+            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            modifier = Modifier
+                .size(27.dp)
+                .graphicsLayer {
+                    scaleX = minusScale
+                    scaleY = minusScale
+                }
+                .clickable(
+                    interactionSource = minusInteraction,
+                    indication = null,
+                    enabled = canDecrease
+                ) {
+                    if (minusDidRepeat) {
+                        minusDidRepeat = false
+                    } else if (safeValue > minSeconds) {
+                        LaClaveHaptics.tick(view)
+                        onValueChange(safeValue - 1)
+                    }
+                },
+            shape = RoundedCornerShape(7.dp),
+            color = thumbColor,
+            shadowElevation = if (isDark) 0.dp else 4.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = s.cdDecreaseAutoLock,
+                    tint = minusIconTint,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "$safeValue s",
+                fontSize = exemptDimens.textSm,
+                fontWeight = LaClaveBoldWeight,
+                color = accentColor,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+
+        Surface(
+            modifier = Modifier
+                .size(27.dp)
+                .graphicsLayer {
+                    scaleX = plusScale
+                    scaleY = plusScale
+                }
+                .clickable(
+                    interactionSource = plusInteraction,
+                    indication = null,
+                    enabled = canIncrease
+                ) {
+                    if (plusDidRepeat) {
+                        plusDidRepeat = false
+                    } else if (safeValue < maxSeconds) {
+                        LaClaveHaptics.tick(view)
+                        onValueChange(safeValue + 1)
+                    }
+                },
+            shape = RoundedCornerShape(7.dp),
+            color = thumbColor,
+            shadowElevation = if (isDark) 0.dp else 4.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = s.cdIncreaseAutoLock,
+                    tint = plusIconTint,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+private object Api34CredentialBridge {
+    private const val CREDENTIAL_PROVIDER_CLASS_NAME = "com.jc.laclave.passkey.LaClaveCredentialProviderService"
+
+    fun isEnabled(context: Context): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(android.credentials.CredentialManager::class.java)
+            cm?.isEnabledCredentialProviderService(
+                ComponentName(context.packageName, CREDENTIAL_PROVIDER_CLASS_NAME)
+            ) == true
+        }.getOrDefault(false)
+    }
+}
+
+private fun queryPasskeySystemEnabled(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+    return Api34CredentialBridge.isEnabled(context)
+}
+
+private enum class PasskeySettingsLaunchResult {
+    DIRECT_OPENED,
+    FALLBACK_GENERAL_SETTINGS,
+    FAILED
+}
+
+private fun launchPasskeySystemSettings(context: Context, forDisable: Boolean = false): PasskeySettingsLaunchResult {
+    val pkgUri = Uri.parse("package:${context.packageName}")
+    val directCandidates = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            add(Intent(Settings.ACTION_CREDENTIAL_PROVIDER).setData(pkgUri))
+            add(Intent(Settings.ACTION_CREDENTIAL_PROVIDER))
+        }
+        if (!forDisable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            add(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(pkgUri))
+        }
+    }
+    for (intent in directCandidates) {
+        val ok = runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (ok) return PasskeySettingsLaunchResult.DIRECT_OPENED
+    }
+    val fallbackOk = runCatching {
+        context.startActivity(Intent(Settings.ACTION_SETTINGS))
+        true
+    }.getOrDefault(false)
+    return if (fallbackOk) PasskeySettingsLaunchResult.FALLBACK_GENERAL_SETTINGS else PasskeySettingsLaunchResult.FAILED
 }

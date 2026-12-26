@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -90,7 +91,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.jc.laclave.core.totp.TotpGenerator
 import com.jc.laclave.core.totp.UnifiedTotpEntry
+import com.jc.laclave.ui.components.HotpBadgeIcon
 import com.jc.laclave.ui.components.LaClaveHaptics
+import com.jc.laclave.ui.components.jellyClickable
 import com.jc.laclave.ui.components.rememberSteppedTotpProgress
 import com.jc.laclave.ui.components.rememberTotpSnapshot
 import com.jc.laclave.ui.i18n.LocalAppStrings
@@ -116,6 +119,7 @@ internal fun HomeQuickTotpPanel(
     visible: Boolean,
     bottomPadding: Dp,
     onCopyTotp: (code: String, periodSeconds: Int) -> Unit,
+    onIncrementHotp: (fingerprint: String) -> Unit = {},
     onPersistOrder: (List<String>) -> Unit,
     onDraggingStateChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -658,6 +662,11 @@ internal fun HomeQuickTotpPanel(
                                         latestOnCopyTotp(code, periodSec)
                                     }
                                 },
+                                onRefreshHotp = {
+                                    if (draggingKey == null) {
+                                        onIncrementHotp(entry.fingerprint)
+                                    }
+                                },
                                 modifier = baseItemModifier
                             )
                         }
@@ -682,15 +691,18 @@ private fun QuickTotpCardRow(
     flowSweepProvider: () -> Float,
     interactionSource: MutableInteractionSource,
     onTapCopy: (code: String, periodSeconds: Int) -> Unit,
+    onRefreshHotp: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val dimens = LocalLaClaveDimens.current
+    val view = LocalView.current
+    val isHotp = entry.config.isHotp
     val snapshot = rememberTotpSnapshot(entry.canonicalUri)
     val steppedProgress = rememberSteppedTotpProgress(
         snapshot = snapshot,
         resetKey = entry.orderKey
     )
-    val isExpiringSoon = snapshot != null && TotpGenerator.isExpiringSoon(snapshot.remainingSeconds)
+    val isExpiringSoon = !isHotp && snapshot != null && TotpGenerator.isExpiringSoon(snapshot.remainingSeconds)
     val codeColor by animateColorAsState(
         targetValue = if (isExpiringSoon) warningColor else primaryText,
         animationSpec = tween(220),
@@ -760,7 +772,7 @@ private fun QuickTotpCardRow(
             ) {
                 snapshot?.let { snap ->
                     copyPulseNonce++
-                    onTapCopy(snap.code, snap.totalPeriodSeconds)
+                    onTapCopy(snap.code, if (snap.isHotp) 0 else snap.totalPeriodSeconds)
                 }
             },
         shape = RoundedCornerShape(20.dp),
@@ -804,15 +816,29 @@ private fun QuickTotpCardRow(
                     .weight(1f)
                     .padding(end = 8.dp)
             ) {
-                Text(
-                    text = issuerLabel,
-                    fontSize = dimens.textBase,
-                    fontWeight = LaClaveBoldWeight,
-                    color = primaryText,
-                    letterSpacing = (-0.2).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = issuerLabel,
+                        fontSize = dimens.textBase,
+                        fontWeight = LaClaveBoldWeight,
+                        color = primaryText,
+                        letterSpacing = (-0.2).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isHotp) {
+                        Icon(
+                            imageVector = HotpBadgeIcon,
+                            contentDescription = null,
+                            tint = mutedColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
                 if (accountLabel.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -821,6 +847,26 @@ private fun QuickTotpCardRow(
                         color = mutedColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (isHotp) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .size(28.dp)
+                        .jellyClickable {
+                            LaClaveHaptics.tick(view)
+                            onRefreshHotp()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = LocalAppStrings.current.cdRefreshHotp,
+                        tint = mutedColor,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -849,22 +895,24 @@ private fun QuickTotpCardRow(
                         .clip(RoundedCornerShape(1.5.dp))
                         .background(trackColor)
                         .drawBehind {
-                            val p = steppedProgress.value.coerceIn(0f, 1f)
-                            if (p > 0f) {
-                                val sweep = flowSweepProvider()
-                                val gradStart = -size.width * 0.35f + sweep * size.width * 1.1f
-                                val blendedColors = List(baseFlowColors.size) { idx ->
-                                    lerp(baseFlowColors[idx], warningColor, warningBlend)
+                            if (!isHotp) {
+                                val p = steppedProgress.value.coerceIn(0f, 1f)
+                                if (p > 0f) {
+                                    val sweep = flowSweepProvider()
+                                    val gradStart = -size.width * 0.35f + sweep * size.width * 1.1f
+                                    val blendedColors = List(baseFlowColors.size) { idx ->
+                                        lerp(baseFlowColors[idx], warningColor, warningBlend)
+                                    }
+                                    drawRoundRect(
+                                        brush = Brush.linearGradient(
+                                            colors = blendedColors,
+                                            start = Offset(gradStart, 0f),
+                                            end = Offset(gradStart + size.width * 1.15f, 0f)
+                                        ),
+                                        size = Size(size.width * p, size.height),
+                                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                                    )
                                 }
-                                drawRoundRect(
-                                    brush = Brush.linearGradient(
-                                        colors = blendedColors,
-                                        start = Offset(gradStart, 0f),
-                                        end = Offset(gradStart + size.width * 1.15f, 0f)
-                                    ),
-                                    size = Size(size.width * p, size.height),
-                                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
-                                )
                             }
                         }
                 )

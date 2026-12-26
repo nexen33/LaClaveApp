@@ -28,6 +28,7 @@ object AesGcmCipher {
     const val GCM_TAG_LENGTH_BITS = 128
     const val GCM_IV_LENGTH_BYTES = 12
     const val URI_INDEX_HKDF_INFO = "laclave-uri-hmac-v1"
+    const val PASSKEY_RPID_INDEX_HKDF_INFO = "laclave-passkey-rpid-index"
     private const val HMAC_SHA256_ALGO = "HmacSHA256"
 
     private val secureRandom = SecureRandom()
@@ -80,6 +81,48 @@ object AesGcmCipher {
         } finally {
             wipe(plainBytes)
         }
+    }
+
+    /**
+     * 原始字节直加直解原语（用于敏感密钥字节，避免经由不可擦除 String 中转；密文布局与 encrypt/decrypt 100% 兼容）
+     */
+    fun encryptBytes(dekBytes: ByteArray, plaintextBytes: ByteArray, aad: ByteArray? = null): EncryptedPayload {
+        require(dekBytes.size == 32) { "DEK 必须为 32 字节 (256-bit)" }
+        val iv = ByteArray(GCM_IV_LENGTH_BYTES)
+        secureRandom.nextBytes(iv)
+
+        val keySpec = SecretKeySpec(dekBytes, "AES")
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+        if (aad != null && aad.isNotEmpty()) {
+            cipher.updateAAD(aad)
+        }
+
+        val cipherBytes = cipher.doFinal(plaintextBytes)
+        return EncryptedPayload(
+            ciphertext = Base64.encode(cipherBytes),
+            iv = Base64.encode(iv),
+            tagLength = GCM_TAG_LENGTH_BITS
+        )
+    }
+
+    fun decryptToBytes(
+        dekBytes: ByteArray,
+        ciphertextBase64: String,
+        ivBase64: String,
+        aad: ByteArray? = null
+    ): ByteArray {
+        require(dekBytes.size == 32) { "DEK 必须为 32 字节 (256-bit)" }
+        val ciphertextBytes = Base64.decode(ciphertextBase64.trim())
+        val ivBytes = Base64.decode(ivBase64.trim())
+
+        val keySpec = SecretKeySpec(dekBytes, "AES")
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_LENGTH_BITS, ivBytes))
+        if (aad != null && aad.isNotEmpty()) {
+            cipher.updateAAD(aad)
+        }
+        return cipher.doFinal(ciphertextBytes)
     }
 
     fun computeSha256Hex(input: String): String {

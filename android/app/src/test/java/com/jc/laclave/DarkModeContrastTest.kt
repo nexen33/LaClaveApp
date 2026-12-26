@@ -1,6 +1,9 @@
 package com.jc.laclave
 
+import androidx.compose.ui.graphics.Color
 import com.jc.laclave.data.vault.VibrantColors
+import com.jc.laclave.ui.settings.SettingsGroupId
+import com.jc.laclave.ui.settings.resolveSettingsGroupColors
 import com.jc.laclave.ui.theme.DARK_PALETTE_MAP
 import com.jc.laclave.ui.theme.adaptRgbForDark
 import com.jc.laclave.ui.theme.darkHexFor
@@ -22,6 +25,8 @@ import kotlin.math.pow
 class DarkModeContrastTest {
 
     private companion object {
+        const val LIGHT_BG_L0 = "#F5F5F7"
+        const val LIGHT_SURFACE_WHITE = "#FFFFFF"
         const val DARK_BG_L0 = "#111317"
         const val DARK_LOWEST_L05 = "#15171C"
         const val DARK_SURFACE_L1 = "#1B1D22"
@@ -122,6 +127,46 @@ class DarkModeContrastTest {
             assertTrue("$lightHex -> $mapped vs L1=$crL1 < 4.5", crL1 >= 4.5)
             assertTrue("$lightHex -> $mapped vs L2=$crL2 < 4.5", crL2 >= 4.5)
             assertTrue("$lightHex -> $mapped vs onAccent=$crOnInk < 4.5", crOnInk >= 4.5)
+        }
+    }
+
+    private fun Color.toHexRgb(): String {
+        val r = (red * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val g = (green * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val b = (blue * 255f + 0.5f).toInt().coerceIn(0, 255)
+        return "#%02X%02X%02X".format(r, g, b)
+    }
+
+    @Test
+    fun allSettingsGroupsMeetWcagContrastInClassicAndSoftPalettes() {
+        for (mode in listOf("classic", "soft")) {
+            for (group in SettingsGroupId.entries) {
+                val lightColors = resolveSettingsGroupColors(group, mode, isDark = false)
+                val lightHeaderHex = lightColors.headerTitle.toHexRgb()
+                val lightCrL0 = contrastRatio(lightHeaderHex, LIGHT_BG_L0)
+                val lightCrWhite = contrastRatio(lightHeaderHex, LIGHT_SURFACE_WHITE)
+                // 浅色分组加粗大标题满足 WCAG AA Large Text (>= 3.0:1)
+                assertTrue(
+                    "Light header $group ($mode) $lightHeaderHex vs L0=$lightCrL0 < 3.0",
+                    lightCrL0 >= 3.0
+                )
+                assertTrue(
+                    "Light header $group ($mode) $lightHeaderHex vs White=$lightCrWhite < 3.0",
+                    lightCrWhite >= 3.0
+                )
+
+                val darkColors = resolveSettingsGroupColors(group, mode, isDark = true)
+                val darkAccentHex = darkColors.accent.toHexRgb()
+                val darkHeaderHex = darkColors.headerTitle.toHexRgb()
+                listOf("accent" to darkAccentHex, "header" to darkHeaderHex).forEach { (role, hex) ->
+                    val crL1 = contrastRatio(hex, DARK_SURFACE_L1)
+                    val crL2 = contrastRatio(hex, DARK_CONTAINER_L2)
+                    val crOnAccent = contrastRatio(hex, DARK_ON_ACCENT)
+                    assertTrue("Dark $role $group ($mode) $hex vs L1=$crL1 < 4.5", crL1 >= 4.5)
+                    assertTrue("Dark $role $group ($mode) $hex vs L2=$crL2 < 4.5", crL2 >= 4.5)
+                    assertTrue("Dark $role $group ($mode) $hex vs onAccent=$crOnAccent < 4.5", crOnAccent >= 4.5)
+                }
+            }
         }
     }
 }

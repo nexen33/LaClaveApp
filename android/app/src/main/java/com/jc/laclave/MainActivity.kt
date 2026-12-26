@@ -234,7 +234,13 @@ class MainActivity : FragmentActivity() {
         }
 
     private val activityLifecycleObserver = object : DefaultLifecycleObserver {
-        override fun onStart(owner: LifecycleOwner) = viewModel.autoLock.onAppForeground()
+        override fun onStart(owner: LifecycleOwner) {
+            val st = viewModel.uiState.value
+            viewModel.autoLock.onAppForeground(
+                isAuthenticated = st.isAuthPassed,
+                isNewEntryDrawerOpen = st.isEditorOpen && st.editingNoteId == null
+            )
+        }
         override fun onStop(owner: LifecycleOwner) = viewModel.autoLock.onAppBackground()
     }
 
@@ -243,6 +249,10 @@ class MainActivity : FragmentActivity() {
         splashScreen.setKeepOnScreenCondition { !viewModel.uiState.value.isMigrationReady }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { window.setHideOverlayWindows(true) }
+        }
+        window.decorView.filterTouchesWhenObscured = true
 
         viewModel.onRequestAppExit = { finishAndRemoveTask() }
         viewModel.onRequestCreateOpenExportFile = { format, suggestedName ->
@@ -266,8 +276,8 @@ class MainActivity : FragmentActivity() {
         lifecycle.addObserver(activityLifecycleObserver)
 
         val appVersion = runCatching {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.3.0"
-        }.getOrDefault("1.3.0")
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.3.5"
+        }.getOrDefault("1.3.5")
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -345,6 +355,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 半屏系统设置/权限弹窗返回仅走 onResume 不走 onStop，回到前台即安全复位豁免标志防后续后台漏锁
+        viewModel.autoLock.isSystemIntentActive = false
         SecureClipboardManager.checkAndClearExpiredClipboard(
             context = this,
             isFromBackgroundReceiver = false,
@@ -375,7 +387,9 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
-        viewModel.onUserActivity()
+        if (ev == null || (ev.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED) == 0) {
+            viewModel.onUserActivity()
+        }
         return super.dispatchTouchEvent(ev)
     }
 

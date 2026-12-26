@@ -10,6 +10,10 @@
 -keepclassmembers class com.jc.laclave.data.db.** { *; }
 -keep class com.jc.laclave.autofill.** { *; }
 -keepclassmembers class com.jc.laclave.autofill.** { *; }
+-keep class com.jc.laclave.core.passkey.** { *; }
+-keepclassmembers class com.jc.laclave.core.passkey.** { *; }
+-keep class com.jc.laclave.passkey.** { *; }
+-keepclassmembers class com.jc.laclave.passkey.** { *; }
 -keep class * extends androidx.room.RoomDatabase
 -keepclassmembers class * implements kotlinx.serialization.KSerializer {
     public static final ** INSTANCE;

@@ -25,6 +25,19 @@ class PasswordGeneratorAndStrengthTest {
             val ok = PasswordStrengthAdvisor.loadFromStream { FileInputStream(dictFile) }
             assertTrue("弱密码字典流式加载应成功", ok)
             assertTrue(PasswordStrengthAdvisor.isDictionaryLoaded.value)
+
+            val wordlistCandidates = listOf(
+                File("src/main/res/raw/eff_large_wordlist.gz"),
+                File("app/src/main/res/raw/eff_large_wordlist.gz")
+            )
+            val wordlistFile = wordlistCandidates.firstOrNull { it.exists() }
+                ?: error("未找到内置短语词表资源文件")
+            assertTrue("短语词表 GZIP 体积必须严格小于 30KB", wordlistFile.length() < 30 * 1024)
+            val loaded = PasswordGenerator.loadWordlistFromStream { FileInputStream(wordlistFile) }
+            assertTrue("短语词表流式加载应成功", loaded)
+            assertTrue(PasswordGenerator.isWordlistLoaded.value)
+            // 官方 7,776 词中剔除 4 个含内嵌连字符的复合词（drop-down/felt-tip/t-shirt/yo-yo），防止 "-" 折行劈断单词
+            assertEquals("词表应精确加载 7,772 个纯字母去重词", 7772, PasswordGenerator.loadedWordCount)
         }
     }
 
@@ -147,5 +160,178 @@ class PasswordGeneratorAndStrengthTest {
         assertEquals(PasswordGenConfig(), PasswordGenConfig.decodeCompact("invalid"))
         assertEquals(PasswordGenConfig(length = 6), PasswordGenConfig.decodeCompact("2:0000"))
         assertEquals(PasswordGenConfig.MAX_LENGTH, PasswordGenConfig.decodeCompact("99:1111").length)
+    }
+
+    @Test
+    fun `compact config encoding supports passphrase mode and preserves legacy 2-part compatibility`() {
+        // 旧版 2 段格式零迁移兼容
+        val legacy = PasswordGenConfig.decodeCompact("20:1101")
+        assertEquals(20, legacy.length)
+        assertTrue(legacy.includeUpper && legacy.includeLower && !legacy.includeDigits && legacy.includeSymbols)
+        assertFalse(legacy.isPassphraseMode)
+        assertEquals(PasswordGenConfig.DEFAULT_PASSPHRASE_WORDS, legacy.passphraseWords)
+
+        // 新版 3 段短语模式往返无损
+        val passphraseCfg = PasswordGenConfig(
+            length = 18,
+            includeUpper = true,
+            includeLower = true,
+            includeDigits = false,
+            includeSymbols = true,
+            isPassphraseMode = true,
+            passphraseWords = 5
+        )
+        assertEquals("18:1101:p5", passphraseCfg.encodeCompact())
+        assertEquals(passphraseCfg, PasswordGenConfig.decodeCompact(passphraseCfg.encodeCompact()))
+
+        // 字符模式同步记忆短语词数
+        val charWithWordMem = passphraseCfg.copy(isPassphraseMode = false, passphraseWords = 6)
+        assertEquals("18:1101:c6", charWithWordMem.encodeCompact())
+        assertEquals(charWithWordMem, PasswordGenConfig.decodeCompact(charWithWordMem.encodeCompact()))
+
+        // 兼容无数字尾缀的旧草案 3 段格式与越界钳位
+        assertEquals(PasswordGenConfig.DEFAULT_PASSPHRASE_WORDS, PasswordGenConfig.decodeCompact("16:1111:c").passphraseWords)
+        assertEquals(PasswordGenConfig.MIN_PASSPHRASE_WORDS, PasswordGenConfig.decodeCompact("16:1111:p1").passphraseWords)
+        assertEquals(PasswordGenConfig.MAX_PASSPHRASE_WORDS, PasswordGenConfig.decodeCompact("16:1111:p99").passphraseWords)
+    }
+
+    @Test
+    fun `passphrase generator satisfies 3 to 6 word bounds total length and 18x2 line wrap`() {
+        val expectedBounds = mapOf(
+            3 to 16..28,
+            4 to 20..36,
+            5 to 22..36,
+            6 to 24..36
+        )
+        for ((wordCount, bounds) in expectedBounds) {
+            val cfg = PasswordGenConfig(isPassphraseMode = true, passphraseWords = wordCount)
+            repeat(200) {
+                val phrase = PasswordGenerator.generate(cfg)
+                val parts = phrase.split('-')
+                assertEquals("词数应严格等于 $wordCount: $phrase", wordCount, parts.size)
+                assertEquals("同一次生成的各词不应重复: $phrase", wordCount, parts.toSet().size)
+                assertTrue(
+                    "总长应落在 $bounds 区间内，实际 ${phrase.length}: $phrase",
+                    phrase.length in bounds
+                )
+                assertTrue("总长不得超过 36 字符: $phrase", phrase.length <= 36)
+                for (word in parts) {
+                    assertTrue("词长应在 3..9 之间: $word", word.length in 3..9)
+                    assertTrue("首字母应大写: $word", word[0] in 'A'..'Z')
+                    assertTrue("其余字母应小写: $word", word.substring(1).all { it in 'a'..'z' })
+                }
+                assertTrue("必须存在连字符词边界拆分为两行各 <= 18 字符: $phrase", PasswordGenerator.canWrapPassphrase(phrase, 18))
+                val (line1, line2) = PasswordGenerator.splitPassphraseLines(phrase, 18)
+                assertEquals("拆行拼接后应与原短语完全一致", phrase, line1 + line2)
+                assertTrue("第一行不得超过 18 字符: '$line1'", line1.length <= 18)
+                assertTrue("第二行不得超过 18 字符: '$line2'", line2.length <= 18)
+                if (line2.isNotEmpty()) {
+                    assertTrue("双行拆点必须落在连字符后，绝不劈断单词: '$line1' / '$line2'", line1.endsWith("-"))
+                }
+                assertFalse("生成的记忆短语不应被误报为低安全度: $phrase", PasswordStrengthAdvisor.isLowSecurity(phrase))
+            }
+        }
+    }
+
+    @Test
+    fun `passphrase dp distribution spans valid length spectrum and runs fast on 6 words`() {
+        val cfg4 = PasswordGenConfig(isPassphraseMode = true, passphraseWords = 4)
+        val observed4Lengths = HashSet<Int>()
+        repeat(600) {
+            observed4Lengths.add(PasswordGenerator.generate(cfg4).length)
+        }
+        assertTrue("4 词总长应覆盖足够宽的合法区间，实际 $observed4Lengths", observed4Lengths.size >= 10)
+
+        val cfg6 = PasswordGenConfig(isPassphraseMode = true, passphraseWords = 6)
+        val observedTotalLengths = HashSet<Int>()
+        val observedWordLengths = HashSet<Int>()
+        val startMs = System.currentTimeMillis()
+        repeat(600) {
+            val phrase = PasswordGenerator.generate(cfg6)
+            observedTotalLengths.add(phrase.length)
+            phrase.split('-').forEach { observedWordLengths.add(it.length) }
+        }
+        val elapsedMs = System.currentTimeMillis() - startMs
+        // 6 词在 <=36 截断尾部组合数随总长指数增长，真实均匀分布下 600 次主要覆盖 30..36 核心权重桶
+        assertTrue("6 词总长应覆盖多个合法长度桶，实际 $observedTotalLengths", observedTotalLengths.size >= 5)
+        assertTrue("6 词单字长应覆盖短中长多个词桶，实际 $observedWordLengths", observedWordLengths.size >= 5)
+        assertTrue("6 词 600 次 DP 采样应远快于 1000ms，实际 ${elapsedMs}ms", elapsedMs < 1000L)
+    }
+
+    @Test
+    fun `splitPassphraseLines balances hyphen breaks and handles single-line bounds`() {
+        val short16 = "Ace-Orbit-Candle"
+        assertEquals(short16 to "", PasswordGenerator.splitPassphraseLines(short16, 18))
+
+        val exact18 = "Timber-Orbit-Maple"
+        assertEquals(exact18 to "", PasswordGenerator.splitPassphraseLines(exact18, 18))
+
+        val balanced24 = "Timber-Orbit-Maple-Cedar"
+        val (l1, l2) = PasswordGenerator.splitPassphraseLines(balanced24, 18)
+        assertEquals("Timber-Orbit-", l1)
+        assertEquals("Maple-Cedar", l2)
+
+        val unwrappable = "Abcdefghi-Abcdefghi-Abcdefghi"
+        assertFalse("3 个 9 字母词（29 字符）无合法 18x2 词边界拆法", PasswordGenerator.canWrapPassphrase(unwrappable, 18))
+    }
+
+    @Test
+    fun `invalid or impossible wordlist index returns null cleanly without crash`() {
+        assertEquals(null, PasswordGenerator.buildWordlistIndex(emptyList()))
+        val nineOnly = PasswordGenerator.buildWordlistIndex(listOf("abcdefghi", "jklmnopqr", "stuvwxyzx"))
+        assertTrue(nineOnly != null)
+        assertEquals(
+            "全 9 字母词在 6 词 <= 36 字符约束下应安全返回 null",
+            null,
+            PasswordGenerator.generatePassphrase(6, nineOnly!!)
+        )
+    }
+
+    @Test
+    fun `sparse word count slider resolves directional intent cleanly around 5 words`() {
+        // 4 -> 5 向右拖动过 30%（4.35 -> frac = 1.35 / 3 = 0.45）顺势挂上 5 词
+        assertEquals(
+            5,
+            com.jc.laclave.ui.editor.resolveSliderStep(
+                fraction = 1.35f / 3f,
+                minValue = 3,
+                maxValue = 6,
+                dragDirection = 1,
+                startValue = 4
+            )
+        )
+        // 6 -> 5 向左拖动过 30%（5.65 -> frac = 2.65 / 3 = 0.8833）顺势挂上 5 词
+        assertEquals(
+            5,
+            com.jc.laclave.ui.editor.resolveSliderStep(
+                fraction = 2.65f / 3f,
+                minValue = 3,
+                maxValue = 6,
+                dragDirection = -1,
+                startValue = 6
+            )
+        )
+        // 紧贴原刻度（4.10）即使方向向右也维持原位 4 词
+        assertEquals(
+            4,
+            com.jc.laclave.ui.editor.resolveSliderStep(
+                fraction = 1.10f / 3f,
+                minValue = 3,
+                maxValue = 6,
+                dragDirection = 1,
+                startValue = 4
+            )
+        )
+        // 密集字符模式（6..32）严格四舍五入
+        assertEquals(
+            16,
+            com.jc.laclave.ui.editor.resolveSliderStep(
+                fraction = 10f / 26f,
+                minValue = 6,
+                maxValue = 32,
+                dragDirection = 1,
+                startValue = 15
+            )
+        )
     }
 }

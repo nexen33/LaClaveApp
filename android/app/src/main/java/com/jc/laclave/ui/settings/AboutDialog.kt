@@ -228,6 +228,11 @@ fun AboutDialog(
                 Text(
                     text = buildAnnotatedString {
                         withStyle(verStyle) { append("${s.aboutCurrentTag}\n") }
+                        s.aboutV135Items.forEachIndexed { idx, line ->
+                            append(line)
+                            append(if (idx == s.aboutV135Items.lastIndex) "\n\n" else "\n")
+                        }
+                        withStyle(verStyle) { append("v1.3.0\n") }
                         s.aboutV130Items.forEachIndexed { idx, line ->
                             append(line)
                             append(if (idx == s.aboutV130Items.lastIndex) "\n\n" else "\n")

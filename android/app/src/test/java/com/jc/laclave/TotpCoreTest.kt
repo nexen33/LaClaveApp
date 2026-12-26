@@ -96,7 +96,11 @@ class TotpCoreTest {
         val reparsed = OtpAuthParser.parseOtpAuthUri(canonical)!!
         assertEquals(parsed, reparsed)
 
-        assertNull(OtpAuthParser.parseOtpAuthUri("otpauth://hotp/Test:a?secret=JBSWY3DPEHPK3PXP&counter=1"))
+        val hotpParsed = OtpAuthParser.parseOtpAuthUri("otpauth://hotp/Test:a?secret=JBSWY3DPEHPK3PXP&counter=1")
+        assertNotNull(hotpParsed)
+        assertTrue(hotpParsed!!.isHotp)
+        assertEquals(1L, hotpParsed.counter)
+        assertNull(OtpAuthParser.parseOtpAuthUri("otpauth://hotp/Test:a?secret=JBSWY3DPEHPK3PXP&counter=-1"))
 
         assertTrue(OtpAuthParser.parseManualInput("jbsw y3dp ehpk 3pxp") is ManualTotpParseResult.ValidBase32)
         assertTrue(OtpAuthParser.parseManualInput(canonical) is ManualTotpParseResult.ValidOtpAuth)
@@ -104,7 +108,7 @@ class TotpCoreTest {
     }
 
     @Test
-    fun googleMigrationProtobuf_decodesTotpSkipsHotpAndRejectsMalformed() {
+    fun googleMigrationProtobuf_decodesTotpAndHotpAndRejectsMalformed() {
         // 手动构造含 1 条 TOTP(SHA256, 8 digits) 与 1 条 HOTP 的 MigrationPayload
         val totpEntry = ByteArrayOutputStream().apply {
             writeBytesField(1, "1234567890".toByteArray(Charsets.US_ASCII))
@@ -130,12 +134,17 @@ class TotpCoreTest {
 
         val migrationUri = "otpauth-migration://offline?data=${Base64.encode(payload)}"
         val batch = OtpAuthParser.parseGoogleMigrationUri(migrationUri)
-        assertEquals(1, batch.configs.size)
-        assertEquals(1, batch.skippedCount)
+        assertEquals(2, batch.configs.size)
+        assertEquals(0, batch.skippedCount)
         assertEquals("GitHub", batch.configs[0].issuer)
         assertEquals("alice@example.com", batch.configs[0].account)
         assertEquals(TotpAlgorithm.SHA256, batch.configs[0].algorithm)
         assertEquals(8, batch.configs[0].digits)
+        assertFalse(batch.configs[0].isHotp)
+        assertTrue(batch.configs[1].isHotp)
+        assertEquals("Legacy", batch.configs[1].issuer)
+        assertEquals("bob", batch.configs[1].account)
+        assertEquals(5L, batch.configs[1].counter)
 
         // 恶意越界/截断负载必须抛异常，禁止无限循环或 OOM
         val malformed = byteArrayOf(0x0A, 0x7F)
@@ -503,7 +512,7 @@ class TotpCoreTest {
             writeVarintField(6, 0)
         }.toByteArray()
 
-        // Entry 3: HOTP (should be skipped)
+        // Entry 3: HOTP (supported with counter = 42)
         val entryHotp = ByteArrayOutputStream().apply {
             writeBytesField(1, secretBytes)
             writeStringField(2, "hotp@example.com")
@@ -543,8 +552,8 @@ class TotpCoreTest {
         assertEquals(3, batch.batchSize)
         assertEquals(1, batch.batchIndex)
         assertEquals(777, batch.batchId)
-        assertEquals(2, batch.configs.size)
-        assertEquals(2, batch.skippedCount)
+        assertEquals(3, batch.configs.size)
+        assertEquals(1, batch.skippedCount)
 
         assertEquals("Google", batch.configs[0].issuer)
         assertEquals("alice@gmail.com", batch.configs[0].account)
@@ -556,6 +565,10 @@ class TotpCoreTest {
         assertEquals(TotpAlgorithm.SHA1, batch.configs[1].algorithm)
         assertEquals(6, batch.configs[1].digits)
         assertEquals(30, batch.configs[1].period)
+
+        assertTrue(batch.configs[2].isHotp)
+        assertEquals("hotp@example.com", batch.configs[2].account)
+        assertEquals(42L, batch.configs[2].counter)
     }
 
     @Test
@@ -676,6 +689,186 @@ class TotpCoreTest {
         assertEquals(1, bwRes.configs.size)
         assertTrue(bwRes.configs[0].isSteam)
         assertEquals("s4", bwRes.configs[0].account)
+    }
+
+    @Test
+    fun hotp_rfc4226OfficialTestVectors_fingerprintAndRoundtrip() {
+        // RFC 4226 Appendix D 官方 10 组向量（Secret = "12345678901234567890"）
+        val rfcSecretBase32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        val expected = listOf(
+            "755224", "287082", "359152", "969429", "338314",
+            "254676", "287922", "162583", "399871", "520489"
+        )
+        expected.forEachIndexed { idx, code ->
+            val cfg = TotpConfig(
+                secret = rfcSecretBase32,
+                issuer = "RFC4226",
+                account = "tester",
+                algorithm = TotpAlgorithm.SHA1,
+                digits = 6,
+                period = 0,
+                isHotp = true,
+                counter = idx.toLong()
+            )
+            val snap = TotpGenerator.generateSnapshot(cfg, nowMs = 999_999L)
+            assertNotNull(snap)
+            assertTrue(snap!!.isHotp)
+            assertEquals(0, snap.totalPeriodSeconds)
+            assertEquals(code, snap.code)
+        }
+
+        // 指纹剥离易变 counter，排序键保持稳定
+        val c0 = TotpConfig(secret = rfcSecretBase32, isHotp = true, counter = 0L, period = 0)
+        val c99 = TotpConfig(secret = rfcSecretBase32, isHotp = true, counter = 99L, period = 0)
+        assertEquals(TotpExchangeService.secretFingerprint(c0), TotpExchangeService.secretFingerprint(c99))
+        assertEquals(TotpExchangeService.secretOrderKey(c0), TotpExchangeService.secretOrderKey(c99))
+        assertTrue(TotpExchangeService.secretFingerprint(c0).endsWith("|hotp"))
+
+        // URI 规范化往返
+        val canonical = OtpAuthParser.toCanonicalUri(c99.copy(issuer = "Bank", account = "u1"))
+        assertTrue(canonical.startsWith("otpauth://hotp/"))
+        assertTrue(canonical.contains("counter=99"))
+        assertFalse(canonical.contains("period="))
+        val parsed = OtpAuthParser.parseOtpAuthUri(canonical)!!
+        assertTrue(parsed.isHotp)
+        assertEquals(99L, parsed.counter)
+        assertEquals("Bank", parsed.issuer)
+        assertEquals("u1", parsed.account)
+    }
+
+    @Test
+    fun multiBoundTotpAndHotp_aggregatesCountAndPreservesMaxCounterOnMerge() {
+        val hotpUriOld = "otpauth://hotp/Corp:u1?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&counter=3"
+        val hotpUriNew = "otpauth://hotp/Corp:u2?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&counter=11"
+        val notes = listOf(
+            com.jc.laclave.core.crypto.PassNoteDto(1L, "Corp A", "Work", "#007AFF", "u1", "p1", totpUri = hotpUriOld),
+            com.jc.laclave.core.crypto.PassNoteDto(2L, "Corp B", "Work", "#007AFF", "u2", "p2", totpUri = hotpUriNew)
+        )
+        val pooled = listOf(
+            com.jc.laclave.core.totp.ImportedTotpDto(
+                id = 10L,
+                uri = "otpauth://hotp/Corp:pool?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&counter=7",
+                config = OtpAuthParser.parseOtpAuthUri(
+                    "otpauth://hotp/Corp:pool?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&counter=7"
+                )!!,
+                importedAt = 100L
+            )
+        )
+
+        val unified = TotpExchangeService.buildUnifiedTotpEntries(notes, pooled)
+        assertEquals(1, unified.size)
+        assertEquals(2, unified[0].boundNotes.size)
+        assertTrue(unified[0].config.isHotp)
+        assertEquals(11L, unified[0].config.counter)
+
+        // 旧备份合并不可回退 HOTP counter
+        val merged = com.jc.laclave.data.vault.VaultRepository.mergeNotesPreservingUris(
+            existingNotes = listOf(notes[1]),
+            importedNotes = listOf(notes[1].copy(totpUri = hotpUriOld))
+        )
+        val mergedCfg = OtpAuthParser.parseOtpAuthUri(merged[0].totpUri!!)!!
+        assertEquals(11L, mergedCfg.counter)
+    }
+
+    @Test
+    fun stratumImport_plainJson_legacyEncrypted_andStrongUnsupported() {
+        // 1. 明文 JSON：涵盖 HOTP(64位 counter)、TOTP(SHA256, 8位)、Steam(忽略JSON内无效digits/period/algo) 与跳过 Mobile-OTP/Yandex
+        val stratumPlainJson = """
+            {
+              "Authenticators": [
+                {"Type":1,"Issuer":"CorpHotp","Username":"h1","Secret":"JBSWY3DPEHPK3PXP","Algorithm":0,"Digits":6,"Period":0,"Counter":5000000000},
+                {"Type":2,"Issuer":"GitHub","Username":"t1","Secret":"GEZDGNBVGY3TQOJQ","Algorithm":1,"Digits":8,"Period":60,"Counter":0},
+                {"Type":4,"Issuer":"Steam","Username":"s1","Secret":"MFRGGZDFMZTWQ2LK","Algorithm":2,"Digits":8,"Period":60,"Counter":0},
+                {"Type":3,"Issuer":"MobileOtp","Username":"m1","Secret":"JBSWY3DPEHPK3PXP","Algorithm":0,"Digits":6,"Period":30,"Counter":0},
+                {"Type":5,"Issuer":"Yandex","Username":"y1","Secret":"JBSWY3DPEHPK3PXP","Algorithm":0,"Digits":8,"Period":30,"Counter":0}
+              ]
+            }
+        """.trimIndent()
+        val autoRes = TotpExchangeService.importFromText(stratumPlainJson, TotpImportSource.AUTO) as TotpImportOutcome.Success
+        assertEquals(TotpImportSource.STRATUM, autoRes.detectedSource)
+        assertEquals(3, autoRes.configs.size)
+        assertEquals(2, autoRes.skippedCount)
+
+        assertTrue(autoRes.configs[0].isHotp)
+        assertEquals(5_000_000_000L, autoRes.configs[0].counter)
+        assertEquals("CorpHotp", autoRes.configs[0].issuer)
+
+        assertFalse(autoRes.configs[1].isHotp)
+        assertEquals(TotpAlgorithm.SHA256, autoRes.configs[1].algorithm)
+        assertEquals(8, autoRes.configs[1].digits)
+        assertEquals(60, autoRes.configs[1].period)
+
+        assertTrue(autoRes.configs[2].isSteam)
+        assertEquals(TotpAlgorithm.SHA1, autoRes.configs[2].algorithm)
+        assertEquals(5, autoRes.configs[2].digits)
+        assertEquals(30, autoRes.configs[2].period)
+
+        // 2. Legacy 加密 .authpro（16B "AuthenticatorPro" + 20B salt + 16B IV + AES-CBC-PKCS5 + PBKDF2-SHA1 64000）
+        val pwd = "stratum-legacy-pass".toCharArray()
+        val salt = ByteArray(20) { (it + 1).toByte() }
+        val iv = ByteArray(16) { (it + 21).toByte() }
+        val spec = javax.crypto.spec.PBEKeySpec(pwd, salt, 64_000, 256)
+        val keyBytes = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).encoded
+        val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+            javax.crypto.spec.IvParameterSpec(iv)
+        )
+        val ct = cipher.doFinal(stratumPlainJson.toByteArray(Charsets.UTF_8))
+        val legacyFile = "AuthenticatorPro".toByteArray(Charsets.US_ASCII) + salt + iv + ct
+
+        val needPwd = TotpExchangeService.importFromBytes(legacyFile, TotpImportSource.AUTO)
+        assertTrue(needPwd is TotpImportOutcome.PasswordRequired)
+        assertEquals(TotpImportSource.STRATUM, (needPwd as TotpImportOutcome.PasswordRequired).detectedSource)
+
+        val decrypted = TotpExchangeService.importFromBytes(legacyFile, TotpImportSource.AUTO, "stratum-legacy-pass".toCharArray()) as TotpImportOutcome.Success
+        assertEquals(TotpImportSource.STRATUM, decrypted.detectedSource)
+        assertEquals(3, decrypted.configs.size)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            TotpExchangeService.importFromBytes(legacyFile, TotpImportSource.AUTO, "wrong-password".toCharArray())
+        }
+
+        // 3. Strong Argon2id 加密 .authpro（16B "AUTHENTICATORPRO" 头）-> 返回 UnsupportedEncrypted
+        val strongHeader = "AUTHENTICATORPRO".toByteArray(Charsets.US_ASCII) + ByteArray(64) { 0x5A }
+        val strongOutcome = TotpExchangeService.importFromBytes(strongHeader, TotpImportSource.AUTO)
+        assertTrue(strongOutcome is TotpImportOutcome.UnsupportedEncrypted)
+        assertEquals(TotpImportSource.STRATUM, (strongOutcome as TotpImportOutcome.UnsupportedEncrypted).detectedSource)
+    }
+
+    @Test
+    fun hotpMultiSourceImport_supports2FasAegisProtonAndOtpRaivo() {
+        val twoFas = """{"schemaVersion":4,"services":[{"name":"TwoFasH","secret":"JBSWY3DPEHPK3PXP","otp":{"tokenType":"HOTP","account":"a1","digits":6,"counter":9}}]}"""
+        val r1 = TotpExchangeService.importFromText(twoFas, TotpImportSource.TWOFAS) as TotpImportOutcome.Success
+        assertEquals(1, r1.configs.size)
+        assertTrue(r1.configs[0].isHotp)
+        assertEquals(9L, r1.configs[0].counter)
+
+        val aegis = """{"version":1,"header":{"slots":null},"db":{"version":3,"entries":[{"type":"hotp","name":"a2","issuer":"AegisH","info":{"secret":"JBSWY3DPEHPK3PXP","algo":"SHA256","digits":8,"counter":15}}]}}"""
+        val r2 = TotpExchangeService.importFromText(aegis, TotpImportSource.AEGIS) as TotpImportOutcome.Success
+        assertEquals(1, r2.configs.size)
+        assertTrue(r2.configs[0].isHotp)
+        assertEquals(15L, r2.configs[0].counter)
+        assertEquals(8, r2.configs[0].digits)
+
+        val proton = """{"entries":[{"content":{"entry_type":"Hotp","name":"a3","uri":"otpauth://hotp/ProtonH:a3?secret=JBSWY3DPEHPK3PXP&counter=4"}}]}"""
+        val r3 = TotpExchangeService.importFromText(proton, TotpImportSource.PROTON) as TotpImportOutcome.Success
+        assertEquals(1, r3.configs.size)
+        assertTrue(r3.configs[0].isHotp)
+        assertEquals(4L, r3.configs[0].counter)
+
+        val andOtp = """[{"secret":"JBSWY3DPEHPK3PXP","issuer":"AndOtpH","label":"a4","digits":6,"type":"HOTP","algorithm":"SHA1","counter":12}]"""
+        val r4 = TotpExchangeService.importFromText(andOtp, TotpImportSource.ANDOTP) as TotpImportOutcome.Success
+        assertEquals(1, r4.configs.size)
+        assertTrue(r4.configs[0].isHotp)
+        assertEquals(12L, r4.configs[0].counter)
+
+        val raivo = """[{"kind":"hotp","issuer":"RaivoH","account":"a5","secret":"JBSWY3DPEHPK3PXP","algorithm":"SHA1","digits":6,"counter":21}]"""
+        val r5 = TotpExchangeService.importFromText(raivo, TotpImportSource.RAIVO) as TotpImportOutcome.Success
+        assertEquals(1, r5.configs.size)
+        assertTrue(r5.configs[0].isHotp)
+        assertEquals(21L, r5.configs[0].counter)
     }
 
     private fun ByteArrayOutputStream.writeVarint(v: Long) {

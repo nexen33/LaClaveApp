@@ -1,5 +1,7 @@
 package com.jc.laclave.core.crypto
 
+import com.jc.laclave.core.passkey.PasskeyCryptoEngine
+import com.jc.laclave.core.passkey.PasskeyImportRecord
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -114,7 +116,8 @@ enum class BackupTotpExportScope {
 
 data class BackupExportOptions(
     val includeAutofill: Boolean = true,
-    val totpScope: BackupTotpExportScope = BackupTotpExportScope.ALL
+    val totpScope: BackupTotpExportScope = BackupTotpExportScope.ALL,
+    val includePasskeys: Boolean = true
 )
 
 @Serializable
@@ -131,6 +134,36 @@ data class TotpPoolBackupPayloadDto(
 )
 
 @Serializable
+data class BackupPasskeyVaultDto(
+    val crypto: BackupCryptoDto,
+    val ciphertext: String,
+    val checksum: String
+)
+
+@Serializable
+data class PasskeyBackupItemDto(
+    val credentialId: String,
+    val entryId: Long? = null,
+    val rpId: String,
+    val rpName: String = "",
+    val userHandle: String,
+    val userName: String = "",
+    val userDisplayName: String = "",
+    val privateKeyPkcs8: String,
+    val origin: String? = null,
+    val algorithm: Int = PasskeyCryptoEngine.COSE_ALG_ES256,
+    val signCount: Long = 0L,
+    val createdAt: Long = 0L,
+    val lastUsedAt: Long = 0L
+)
+
+@Serializable
+data class PasskeyBackupPayloadDto(
+    val version: Int = 1,
+    val passkeys: List<PasskeyBackupItemDto> = emptyList()
+)
+
+@Serializable
 data class BackupV2PackageDto(
     val format: String = "laclave_vault_backup",
     val version: Int = 2,
@@ -141,7 +174,10 @@ data class BackupV2PackageDto(
     val checksum: String,
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
-    val totpPoolVault: BackupTotpPoolVaultDto? = null
+    val totpPoolVault: BackupTotpPoolVaultDto? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val passkeyVault: BackupPasskeyVaultDto? = null
 )
 
 @Serializable
@@ -159,7 +195,8 @@ data class BackupImportResult(
     val notes: List<PassNoteDto>,
     val version: Int,
     val poolTotpUris: List<String> = emptyList(),
-    val quickTotpOrderKeys: List<String> = emptyList()
+    val quickTotpOrderKeys: List<String> = emptyList(),
+    val passkeys: List<PasskeyImportRecord> = emptyList()
 )
 
 data class LegacyPrefsSnapshot(

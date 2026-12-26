@@ -13,6 +13,7 @@ import com.jc.laclave.core.crypto.KeyWrapInfoDto
 import com.jc.laclave.core.crypto.LegacyPrefsSnapshot
 import com.jc.laclave.core.crypto.LockoutStateDto
 import com.jc.laclave.core.crypto.PinAuthRecordDto
+import com.jc.laclave.core.security.AutoLockCoordinator
 import com.jc.laclave.ui.i18n.AppLanguage
 import com.jc.laclave.ui.i18n.AppStringsRegistry
 import kotlinx.coroutines.flow.Flow
@@ -43,7 +44,10 @@ data class AppSettings(
     val totpQuickOrder: List<String> = emptyList(),
     val settingsPaletteMode: String = "classic",
     val passwordGenConfigRaw: String = "16:1111",
-    val appLanguage: String = AppLanguage.ZH.code
+    val appLanguage: String = AppLanguage.ZH.code,
+    val unlinkedPasskeyHistory: Map<String, Long> = emptyMap(),
+    val foregroundAutoLockSeconds: Int = AutoLockCoordinator.DEFAULT_FOREGROUND_SECONDS,
+    val backgroundAutoLockSeconds: Int = AutoLockCoordinator.DEFAULT_BACKGROUND_SECONDS
 )
 
 /**
@@ -76,6 +80,9 @@ class AppPreferencesRepo(context: Context) {
         val SETTINGS_PALETTE_MODE = stringPreferencesKey("settings_palette_mode")
         val PASSWORD_GEN_CONFIG = stringPreferencesKey("password_gen_config")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val UNLINKED_PASSKEY_HISTORY = stringPreferencesKey("unlinked_passkey_history")
+        val FOREGROUND_AUTO_LOCK_SECONDS = intPreferencesKey("foreground_auto_lock_seconds")
+        val BACKGROUND_AUTO_LOCK_SECONDS = intPreferencesKey("background_auto_lock_seconds")
 
         val KEY_WRAP_JSON = stringPreferencesKey("key_wrap_json")
         val PIN_AUTH_JSON = stringPreferencesKey("pin_auth_json")
@@ -107,7 +114,14 @@ class AppPreferencesRepo(context: Context) {
             totpQuickOrder = parseOrderList(prefs[Keys.TOTP_QUICK_ORDER]),
             settingsPaletteMode = prefs[Keys.SETTINGS_PALETTE_MODE] ?: "classic",
             passwordGenConfigRaw = prefs[Keys.PASSWORD_GEN_CONFIG] ?: "16:1111",
-            appLanguage = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]).code
+            appLanguage = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]).code,
+            unlinkedPasskeyHistory = parseUnlinkedPasskeyHistory(prefs[Keys.UNLINKED_PASSKEY_HISTORY]),
+            foregroundAutoLockSeconds = (prefs[Keys.FOREGROUND_AUTO_LOCK_SECONDS]
+                ?: AutoLockCoordinator.DEFAULT_FOREGROUND_SECONDS)
+                .coerceIn(AutoLockCoordinator.MIN_FOREGROUND_SECONDS, AutoLockCoordinator.MAX_FOREGROUND_SECONDS),
+            backgroundAutoLockSeconds = (prefs[Keys.BACKGROUND_AUTO_LOCK_SECONDS]
+                ?: AutoLockCoordinator.DEFAULT_BACKGROUND_SECONDS)
+                .coerceIn(AutoLockCoordinator.MIN_BACKGROUND_SECONDS, AutoLockCoordinator.MAX_BACKGROUND_SECONDS)
         ).also { loaded ->
             AppStringsRegistry.update(appContext, loaded.appLanguage)
         }
@@ -219,10 +233,21 @@ class AppPreferencesRepo(context: Context) {
                 totpQuickOrder = parseOrderList(prefs[Keys.TOTP_QUICK_ORDER]),
                 settingsPaletteMode = prefs[Keys.SETTINGS_PALETTE_MODE] ?: "classic",
                 passwordGenConfigRaw = prefs[Keys.PASSWORD_GEN_CONFIG] ?: "16:1111",
-                appLanguage = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]).code
+                appLanguage = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]).code,
+                unlinkedPasskeyHistory = parseUnlinkedPasskeyHistory(prefs[Keys.UNLINKED_PASSKEY_HISTORY]),
+                foregroundAutoLockSeconds = (prefs[Keys.FOREGROUND_AUTO_LOCK_SECONDS]
+                    ?: AutoLockCoordinator.DEFAULT_FOREGROUND_SECONDS)
+                    .coerceIn(AutoLockCoordinator.MIN_FOREGROUND_SECONDS, AutoLockCoordinator.MAX_FOREGROUND_SECONDS),
+                backgroundAutoLockSeconds = (prefs[Keys.BACKGROUND_AUTO_LOCK_SECONDS]
+                    ?: AutoLockCoordinator.DEFAULT_BACKGROUND_SECONDS)
+                    .coerceIn(AutoLockCoordinator.MIN_BACKGROUND_SECONDS, AutoLockCoordinator.MAX_BACKGROUND_SECONDS)
             )
             val updated = transform(current)
             val normalizedLang = AppLanguage.fromCode(updated.appLanguage).code
+            val normalizedFgSec = updated.foregroundAutoLockSeconds
+                .coerceIn(AutoLockCoordinator.MIN_FOREGROUND_SECONDS, AutoLockCoordinator.MAX_FOREGROUND_SECONDS)
+            val normalizedBgSec = updated.backgroundAutoLockSeconds
+                .coerceIn(AutoLockCoordinator.MIN_BACKGROUND_SECONDS, AutoLockCoordinator.MAX_BACKGROUND_SECONDS)
             prefs[Keys.THEME_MODE] = updated.themeMode
             prefs[Keys.FONT_SIZE_MODE] = updated.fontSizeMode
             prefs[Keys.BIO_ENABLED] = updated.bioEnabled
@@ -244,6 +269,9 @@ class AppPreferencesRepo(context: Context) {
             prefs[Keys.SETTINGS_PALETTE_MODE] = if (updated.settingsPaletteMode == "soft") "soft" else "classic"
             prefs[Keys.PASSWORD_GEN_CONFIG] = updated.passwordGenConfigRaw.ifBlank { "16:1111" }
             prefs[Keys.APP_LANGUAGE] = normalizedLang
+            prefs[Keys.UNLINKED_PASSKEY_HISTORY] = encodeUnlinkedPasskeyHistory(updated.unlinkedPasskeyHistory)
+            prefs[Keys.FOREGROUND_AUTO_LOCK_SECONDS] = normalizedFgSec
+            prefs[Keys.BACKGROUND_AUTO_LOCK_SECONDS] = normalizedBgSec
             AppStringsRegistry.update(appContext, normalizedLang)
         }
     }
@@ -255,6 +283,28 @@ class AppPreferencesRepo(context: Context) {
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
+
+        internal fun parseUnlinkedPasskeyHistory(raw: String?): Map<String, Long> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            val result = LinkedHashMap<String, Long>()
+            for (token in raw.split(',')) {
+                val sep = token.lastIndexOf(':')
+                if (sep <= 0 || sep >= token.lastIndex) continue
+                val credId = token.substring(0, sep).trim()
+                val entryId = token.substring(sep + 1).trim().toLongOrNull() ?: continue
+                if (credId.isNotEmpty()) {
+                    result[credId] = entryId
+                }
+            }
+            return result
+        }
+
+        internal fun encodeUnlinkedPasskeyHistory(map: Map<String, Long>): String {
+            if (map.isEmpty()) return ""
+            return map.entries
+                .filter { it.key.isNotBlank() && ',' !in it.key && ':' !in it.key }
+                .joinToString(",") { "${it.key}:${it.value}" }
+        }
 
         fun shouldShowDefaultPinHint(
             isDefaultPin: Boolean,

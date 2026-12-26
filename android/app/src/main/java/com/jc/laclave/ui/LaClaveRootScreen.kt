@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -64,6 +65,8 @@ import com.jc.laclave.ui.components.TopNavHeader
 import com.jc.laclave.ui.editor.AutofillConfigTopDrawer
 import com.jc.laclave.ui.editor.BoundTotpProjection
 import com.jc.laclave.ui.editor.PassEditorDrawer
+import com.jc.laclave.ui.editor.PasskeyDetailTopDrawer
+import com.jc.laclave.ui.editor.hasRetainedOrRecommendedUnboundPasskey
 import com.jc.laclave.ui.editor.PasswordGeneratorTopDrawer
 import com.jc.laclave.ui.editor.TotpConfigTopDrawer
 import com.jc.laclave.ui.home.HomeSearchScreen
@@ -71,11 +74,13 @@ import com.jc.laclave.ui.i18n.AppLanguage
 import com.jc.laclave.ui.i18n.AppStringsRegistry
 import com.jc.laclave.ui.i18n.LocalAppStrings
 import com.jc.laclave.ui.i18n.LocalLangTextAlphaProvider
+import com.jc.laclave.ui.i18n.LocalLangTextOffsetYProvider
 import com.jc.laclave.ui.i18n.VaultLayoutPolicy
 import com.jc.laclave.ui.settings.AboutDialog
 import com.jc.laclave.ui.settings.AutofillGuideDialog
 import com.jc.laclave.ui.settings.CryptoBackupDialogs
 import com.jc.laclave.ui.settings.OpenFormatExportDialog
+import com.jc.laclave.ui.settings.PasskeyManagementDialog
 import com.jc.laclave.ui.settings.SettingsGroupId
 import com.jc.laclave.ui.settings.SettingsScreen
 import com.jc.laclave.ui.settings.ThirdPartyImportDialog
@@ -119,26 +124,26 @@ fun LaClaveRootScreen(
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var isQuickTotpExpanded by remember { mutableStateOf(false) }
 
-    // 两阶段文本层「快隐慢显」语言切换（80ms 淡出 -> 透明瞬间切语言 -> 160ms 淡入），卡片与图标原地不动
+    // 纯文本层微位移呼吸过渡（130ms 轻上浮淡出 -> 切语 -> 240ms EmphasizedDecelerate 从下方轻落位淡入），卡片与图标完全静止
     val targetLanguage = state.settings.appLanguage
     var displayedLanguage by remember { mutableStateOf(targetLanguage) }
-    val langTextAlpha = remember { Animatable(1f) }
+    val langTextMotion = remember { Animatable(0f) } // 0=静止, -1=上浮退场至透明, +1=下方透明待进场
+    val langExitEase = remember { CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f) }
+    val langEnterEase = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f) }
     LaunchedEffect(targetLanguage) {
         if (targetLanguage == displayedLanguage) {
-            if (langTextAlpha.value < 1f) {
-                langTextAlpha.animateTo(1f, tween(160, easing = FastOutSlowInEasing))
+            if (langTextMotion.value != 0f) {
+                langTextMotion.animateTo(0f, tween(240, easing = langEnterEase))
             }
             return@LaunchedEffect
         }
-        try {
-            val remainingFadeOutMs = (80f * langTextAlpha.value.coerceIn(0f, 1f)).toInt().coerceAtLeast(16)
-            langTextAlpha.animateTo(0f, tween(remainingFadeOutMs, easing = FastOutSlowInEasing))
-            displayedLanguage = targetLanguage
-            langTextAlpha.animateTo(1f, tween(160, easing = FastOutSlowInEasing))
-        } finally {
-            displayedLanguage = targetLanguage
-            langTextAlpha.snapTo(1f)
-        }
+        val remainingExitMs = (130f * (1f - kotlin.math.abs(langTextMotion.value)).coerceIn(0f, 1f))
+            .toInt()
+            .coerceAtLeast(24)
+        langTextMotion.animateTo(-1f, tween(remainingExitMs, easing = langExitEase))
+        displayedLanguage = targetLanguage
+        langTextMotion.snapTo(1f)
+        langTextMotion.animateTo(0f, tween(240, easing = langEnterEase))
     }
     val currentStrings = remember(displayedLanguage) {
         AppLanguage.fromCode(displayedLanguage).strings
@@ -164,9 +169,9 @@ fun LaClaveRootScreen(
         val prev = lastObservedVaultSingleCol
         lastObservedVaultSingleCol = useSingleColVault
         if (prev != null && prev != useSingleColVault) {
-            // 若由切换语言触发，等待文本淡入完成后以新语言弹出提示
+            // 若由切换语言触发，等待文本落位完成后以新语言弹出提示
             if (displayedLanguage != targetLanguage) {
-                delay(260L)
+                delay(380L)
             }
             val msg = AppLanguage.fromCode(targetLanguage).strings.vaultLayoutAdjustedToast
             viewModel.showAlert(msg, isBottom = false, severity = AlertSeverity.SUCCESS)
@@ -246,9 +251,11 @@ fun LaClaveRootScreen(
             state.showAboutDialog -> viewModel.setShowAboutDialog(false)
             state.showAutofillGuideDialog -> viewModel.setShowAutofillGuideDialog(false)
             state.showTotpManagementDialog -> viewModel.setShowTotpManagementDialog(false)
+            state.showPasskeyManagementDialog -> viewModel.setShowPasskeyManagementDialog(false)
             state.showAutofillBindingDialog -> viewModel.closeAutofillBindingDialog()
             state.showTotpConfigDrawer -> viewModel.closeTotpConfigDrawer()
             state.showPasswordGenDrawer -> viewModel.closePasswordGenDrawer()
+            state.showPasskeyDetailDrawer -> viewModel.closePasskeyDetailDrawer()
             state.deleteConfirmNoteId != null -> viewModel.requestDeleteNote(null)
             state.showBioDisableConfirm -> viewModel.setShowBioDisableConfirm(false)
             state.quickMoveNoteId != null -> viewModel.openQuickMoveCategory(null)
@@ -277,7 +284,8 @@ fun LaClaveRootScreen(
             state.thirdPartyImportDialog.isOpen ||
             state.showOpenFormatExportDialog ||
             state.showAboutDialog || state.showAutofillGuideDialog ||
-            state.showTotpManagementDialog || state.deleteConfirmNoteId != null ||
+            state.showTotpManagementDialog || state.showPasskeyManagementDialog ||
+            state.deleteConfirmNoteId != null ||
             state.quickMoveNoteId != null || state.editingCategoryName != null ||
             state.showColorReassignConfirm || state.showBioDisableConfirm -> 8.dp
         else -> 0.dp
@@ -287,7 +295,10 @@ fun LaClaveRootScreen(
         animationSpec = tween(durationMillis = 280),
         label = "root_blur_radius"
     )
-    val isAnyTopDrawerOpen = state.showAutofillBindingDialog || state.showTotpConfigDrawer || state.showPasswordGenDrawer
+    val isAnyTopDrawerOpen = state.showAutofillBindingDialog ||
+        state.showTotpConfigDrawer ||
+        state.showPasswordGenDrawer ||
+        state.showPasskeyDetailDrawer
     val solidBackdropAlpha by animateFloatAsState(
         targetValue = if (isAnyTopDrawerOpen) 1f else 0f,
         animationSpec = tween(
@@ -303,6 +314,7 @@ fun LaClaveRootScreen(
     var liveAutofillBottomPx by remember { mutableStateOf<Float?>(null) }
     var liveTotpBottomPx by remember { mutableStateOf<Float?>(null) }
     var livePasswordGenBottomPx by remember { mutableStateOf<Float?>(null) }
+    var livePasskeyBottomPx by remember { mutableStateOf<Float?>(null) }
 
     LaClaveTheme(
         isDark = isDark,
@@ -325,7 +337,8 @@ fun LaClaveRootScreen(
         CompositionLocalProvider(
             LocalContentColor provides MaterialTheme.colorScheme.onBackground,
             LocalAppStrings provides currentStrings,
-            LocalLangTextAlphaProvider provides { langTextAlpha.value }
+            LocalLangTextAlphaProvider provides { (1f - kotlin.math.abs(langTextMotion.value)).coerceIn(0f, 1f) },
+            LocalLangTextOffsetYProvider provides { langTextMotion.value * 3.5f }
         ) {
             Box(
                 modifier = Modifier
@@ -404,6 +417,7 @@ fun LaClaveRootScreen(
                                     MainTab.HOME -> HomeSearchScreen(
                                         notes = state.notes,
                                         importedTotps = state.importedTotps,
+                                        passkeys = state.passkeys,
                                         searchQuery = state.searchQuery,
                                         debouncedQuery = state.debouncedQuery,
                                         expandedCardId = state.expandedHomeCardId,
@@ -424,7 +438,11 @@ fun LaClaveRootScreen(
                                         onCopyPassword = { pwd -> viewModel.copySensitive(context, pwd, currentStrings.toastPasswordCopied) },
                                         onCopyExtraLine = { line -> viewModel.copySensitive(context, line, currentStrings.toastExtraCopied) },
                                         onCopyTotp = { code, periodSeconds ->
-                                            val ttlMs = SecureClipboardManager.computeTotpRemainingTtlMs(periodSeconds)
+                                            val ttlMs = if (periodSeconds <= 0) {
+                                                SecureClipboardManager.CLIPBOARD_CLEAR_DELAY_MS
+                                            } else {
+                                                SecureClipboardManager.computeTotpRemainingTtlMs(periodSeconds)
+                                            }
                                             viewModel.copySensitive(
                                                 context = context,
                                                 text = code,
@@ -432,11 +450,13 @@ fun LaClaveRootScreen(
                                                 markSensitive = false,
                                                 ttlMs = ttlMs
                                             )
-                                        }
+                                        },
+                                        onIncrementHotp = viewModel::incrementHotpCounter
                                     )
 
                                     MainTab.VAULT -> VaultCategoryScreen(
                                         notes = state.notes,
+                                        passkeys = state.passkeys,
                                         isDark = isDark,
                                         selectedCategory = state.selectedVaultCategory,
                                         expandedCardIds = state.expandedVaultCardIds,
@@ -457,6 +477,7 @@ fun LaClaveRootScreen(
 
                                     MainTab.SETTINGS -> SettingsScreen(
                                         settings = state.settings,
+                                        hasStoredPasskeys = state.passkeys.isNotEmpty(),
                                         onUpdateSettings = viewModel::updateSettings,
                                         onRequestReassignColors = { viewModel.setShowColorReassignConfirm(true) },
                                         onRequestDisableBio = { viewModel.setShowBioDisableConfirm(true) },
@@ -470,6 +491,7 @@ fun LaClaveRootScreen(
                                         onOpenTotpExport = viewModel::openTotpExportDialog,
                                         onOpenTotpImport = viewModel::openTotpImportPicker,
                                         onOpenTotpManagement = { viewModel.setShowTotpManagementDialog(true) },
+                                        onOpenPasskeyManagement = { viewModel.setShowPasskeyManagementDialog(true) },
                                         onRequestChangePinStandard = { len ->
                                             if (state.settings.pinLength != len) {
                                                 viewModel.openPinDialog(PinModalMode.FORCE_CHANGE_OLD, targetLength = len)
@@ -479,6 +501,7 @@ fun LaClaveRootScreen(
                                         onOpenAbout = { viewModel.setShowAboutDialog(true) },
                                         onOpenAutofillGuide = { viewModel.setShowAutofillGuideDialog(true) },
                                         onBeforeExternalJump = { viewModel.autoLock.isSystemIntentActive = true },
+                                        onCancelExternalJump = { viewModel.autoLock.isSystemIntentActive = false },
                                         onShowAlert = { msg, isBottom, severity -> viewModel.showAlert(msg, isBottom, severity = severity) }
                                     )
                                 }
@@ -512,6 +535,31 @@ fun LaClaveRootScreen(
                         .padding(top = topInsetDp)
                 ) {
                     val editingNote = state.editingNoteId?.let { id -> state.notes.find { it.id == id } }
+                    val editingPasskeys = remember(state.editingNoteId, state.passkeys) {
+                        val id = state.editingNoteId
+                        if (id == null) emptyList() else state.passkeys.filter { it.entryId == id }
+                    }
+                    val editingHasRetainedUnlinkedPasskey = remember(
+                        state.editingNoteId,
+                        editingNote,
+                        state.editorDraft?.title,
+                        state.editorDraft?.account,
+                        state.editorUris,
+                        state.passkeys,
+                        state.settings.unlinkedPasskeyHistory
+                    ) {
+                        val id = state.editingNoteId ?: return@remember false
+                        val effectiveTitle = state.editorDraft?.title ?: editingNote?.title.orEmpty()
+                        val effectiveAccount = state.editorDraft?.account ?: editingNote?.account.orEmpty()
+                        hasRetainedOrRecommendedUnboundPasskey(
+                            allPasskeys = state.passkeys,
+                            currentEditingNoteId = id,
+                            accountTitle = effectiveTitle,
+                            accountName = effectiveAccount,
+                            editorUris = state.editorUris,
+                            unlinkedPasskeyHistory = state.settings.unlinkedPasskeyHistory
+                        )
+                    }
                     val savedPasswordGenConfig = remember(state.settings.passwordGenConfigRaw) {
                         PasswordGenConfig.decodeCompact(state.settings.passwordGenConfigRaw)
                     }
@@ -522,14 +570,19 @@ fun LaClaveRootScreen(
                         editingNote = editingNote,
                         editorUris = state.editorUris,
                         editorTotpUri = state.editorTotpUri,
+                        boundPasskeys = editingPasskeys,
+                        hasRetainedUnlinkedPasskey = editingHasRetainedUnlinkedPasskey,
                         editorDraft = state.editorDraft,
                         isAutofillConfigOpen = state.showAutofillBindingDialog,
                         isTotpConfigOpen = state.showTotpConfigDrawer,
                         isPasswordGenOpen = state.showPasswordGenDrawer,
+                        isPasskeyDetailOpen = state.showPasskeyDetailDrawer,
                         magneticTopDrawerBottomPx = liveAutofillBottomPx,
                         magneticTotpTopDrawerBottomPx = liveTotpBottomPx,
                         magneticPasswordGenTopDrawerBottomPx = livePasswordGenBottomPx,
+                        magneticPasskeyTopDrawerBottomPx = livePasskeyBottomPx,
                         passwordGenConfig = savedPasswordGenConfig,
+                        generatedPasswordNonce = state.generatedPasswordNonce,
                         allNotes = state.notes,
                         onOpenNew = { viewModel.openEditor(null) },
                         onDismiss = viewModel::closeEditor,
@@ -537,7 +590,18 @@ fun LaClaveRootScreen(
                         onRequestDelete = { id -> viewModel.requestDeleteNote(id) },
                         onOpenAutofillBinding = viewModel::openAutofillBindingDialog,
                         onOpenTotpConfig = viewModel::openTotpConfigDrawer,
+                        onOpenPasskeyDetail = viewModel::openPasskeyDetailDrawer,
+                        onIncrementHotp = viewModel::incrementHotpCounter,
                         onOpenPasswordGenerator = viewModel::openPasswordGenDrawer,
+                        onCopyGeneratedPassword = { pwd ->
+                            viewModel.copySensitive(
+                                context = context,
+                                text = pwd,
+                                alertMessage = currentStrings.toastPasswordCopiedShort,
+                                markSensitive = true,
+                                ttlMs = SecureClipboardManager.CLIPBOARD_CLEAR_DELAY_MS
+                            )
+                        },
                         onDraftChange = viewModel::updateEditorDraft,
                         initialTitleRowBottomInDrawerPx = cachedTitleRowBottomPx,
                         initialPasswordRowBottomInDrawerPx = cachedPasswordRowBottomPx,
@@ -631,6 +695,30 @@ fun LaClaveRootScreen(
                     onShowAlert = { msg -> viewModel.showAlert(msg, isBottom = false, severity = AlertSeverity.ERROR) }
                 )
 
+                val editingPasskeysForDrawer = remember(state.editingNoteId, state.passkeys) {
+                    val id = state.editingNoteId
+                    if (id == null) emptyList() else state.passkeys.filter { it.entryId == id }
+                }
+                PasskeyDetailTopDrawer(
+                    isOpen = state.showPasskeyDetailDrawer,
+                    isDark = isDark,
+                    accentHex = state.passkeyDetailAccentHex,
+                    currentEditingNoteId = state.editingNoteId,
+                    accountTitle = state.editorDraft?.title.orEmpty(),
+                    accountName = state.editorDraft?.account.orEmpty(),
+                    editorUris = state.editorUris,
+                    boundPasskeys = editingPasskeysForDrawer,
+                    allPasskeys = state.passkeys,
+                    unlinkedPasskeyHistory = state.settings.unlinkedPasskeyHistory,
+                    baseSunkTopInRootPx = baseTotpSunkTopInRootPx,
+                    addedSunkTopInRootPx = baseTotpAddedSunkTopInRootPx,
+                    onLinkPasskey = viewModel::linkPasskey,
+                    onUnlinkPasskey = viewModel::unlinkPasskey,
+                    onDeletePasskey = viewModel::deletePasskey,
+                    onDismiss = viewModel::closePasskeyDetailDrawer,
+                    onLiveBottomChanged = { livePasskeyBottomPx = it }
+                )
+
                 val paletteMode = state.settings.settingsPaletteMode
                 val quickEditAccent = resolveSettingsGroupColors(SettingsGroupId.QUICK_EDIT, paletteMode, isDark).accent
                 val autofillAccent = resolveSettingsGroupColors(SettingsGroupId.AUTOFILL, paletteMode, isDark).accent
@@ -641,6 +729,8 @@ fun LaClaveRootScreen(
                 CryptoBackupDialogs(
                     state = state.cryptoDialog,
                     isDark = isDark,
+                    showPasskeyOption = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+                        state.passkeys.isNotEmpty(),
                     groupAccent = dataMgmtAccent,
                     onDismiss = viewModel::closeCryptoDialog,
                     onExportConfirm = { pwd, options ->
@@ -752,6 +842,18 @@ fun LaClaveRootScreen(
                     onDeleteOne = viewModel::deleteManagedTotp,
                     onClearAll = viewModel::clearAllManagedTotps,
                     onDismiss = { viewModel.setShowTotpManagementDialog(false) }
+                )
+
+                PasskeyManagementDialog(
+                    isOpen = state.showPasskeyManagementDialog,
+                    isDark = isDark,
+                    passkeys = state.passkeys,
+                    notes = state.notes,
+                    groupAccent = autofillAccent,
+                    onUnlinkOne = viewModel::unlinkPasskey,
+                    onDeleteOne = viewModel::deletePasskey,
+                    onClearAll = viewModel::clearAllPasskeys,
+                    onDismiss = { viewModel.setShowPasskeyManagementDialog(false) }
                 )
 
                 VaultCategoryDialogs(

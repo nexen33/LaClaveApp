@@ -72,6 +72,7 @@ import com.jc.laclave.ui.theme.onAccentColor
 fun CryptoBackupDialogs(
     state: CryptoDialogState,
     isDark: Boolean,
+    showPasskeyOption: Boolean = true,
     groupAccent: Color? = null,
     onDismiss: () -> Unit,
     onExportConfirm: (String, BackupExportOptions) -> Unit,
@@ -99,6 +100,7 @@ fun CryptoBackupDialogs(
     var showPwd by remember(openSessionId, displayState.mode) { mutableStateOf(false) }
     var showPwdConfirm by remember(openSessionId, displayState.mode) { mutableStateOf(false) }
     var includeAutofill by remember(openSessionId, displayState.mode) { mutableStateOf(true) }
+    var includePasskeys by remember(openSessionId, displayState.mode, showPasskeyOption) { mutableStateOf(showPasskeyOption) }
     var totpScope by remember(openSessionId, displayState.mode) { mutableStateOf(BackupTotpExportScope.ALL) }
     var smartText by remember(openSessionId) { mutableStateOf("") }
 
@@ -389,56 +391,128 @@ fun CryptoBackupDialogs(
                             fontWeight = LaClaveBoldWeight,
                             color = mutedText
                         )
-                        LaClaveSmoothCheckboxRow(
-                            label = s.backupCarryAutofill,
-                            checked = includeAutofill,
-                            accentColor = accentColor,
-                            onAccent = onAccent,
-                            primaryText = primaryText,
-                            mutedText = mutedText,
-                            enabled = state.isOpen && !displayState.isProcessing,
-                            onToggle = { includeAutofill = !includeAutofill },
-                            spacing = 7.dp
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        if (showPasskeyOption) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    LaClaveSmoothCheckboxRow(
+                                        label = s.backupCarryAutofill,
+                                        checked = includeAutofill,
+                                        accentColor = accentColor,
+                                        onAccent = onAccent,
+                                        primaryText = primaryText,
+                                        mutedText = mutedText,
+                                        enabled = state.isOpen && !displayState.isProcessing,
+                                        onToggle = { includeAutofill = !includeAutofill },
+                                        spacing = 7.dp
+                                    )
+                                    LaClaveSmoothCheckboxRow(
+                                        label = s.backupCarryAllTotp,
+                                        checked = totpScope == BackupTotpExportScope.ALL,
+                                        accentColor = accentColor,
+                                        onAccent = onAccent,
+                                        primaryText = primaryText,
+                                        mutedText = mutedText,
+                                        enabled = state.isOpen && !displayState.isProcessing,
+                                        onToggle = {
+                                            totpScope = if (totpScope == BackupTotpExportScope.ALL) {
+                                                BackupTotpExportScope.NONE
+                                            } else {
+                                                BackupTotpExportScope.ALL
+                                            }
+                                        },
+                                        spacing = 7.dp
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    LaClaveSmoothCheckboxRow(
+                                        label = s.backupCarryPasskeys,
+                                        checked = includePasskeys,
+                                        accentColor = accentColor,
+                                        onAccent = onAccent,
+                                        primaryText = primaryText,
+                                        mutedText = mutedText,
+                                        enabled = state.isOpen && !displayState.isProcessing,
+                                        onToggle = { includePasskeys = !includePasskeys },
+                                        spacing = 7.dp
+                                    )
+                                    LaClaveSmoothCheckboxRow(
+                                        label = s.backupCarryBoundTotp,
+                                        checked = totpScope == BackupTotpExportScope.BOUND_ONLY,
+                                        accentColor = accentColor,
+                                        onAccent = onAccent,
+                                        primaryText = primaryText,
+                                        mutedText = mutedText,
+                                        enabled = state.isOpen && !displayState.isProcessing,
+                                        onToggle = {
+                                            totpScope = if (totpScope == BackupTotpExportScope.BOUND_ONLY) {
+                                                BackupTotpExportScope.NONE
+                                            } else {
+                                                BackupTotpExportScope.BOUND_ONLY
+                                            }
+                                        },
+                                        spacing = 7.dp
+                                    )
+                                }
+                            }
+                        } else {
                             LaClaveSmoothCheckboxRow(
-                                label = s.backupCarryAllTotp,
-                                checked = totpScope == BackupTotpExportScope.ALL,
+                                label = s.backupCarryAutofill,
+                                checked = includeAutofill,
                                 accentColor = accentColor,
                                 onAccent = onAccent,
                                 primaryText = primaryText,
                                 mutedText = mutedText,
                                 enabled = state.isOpen && !displayState.isProcessing,
-                                onToggle = {
-                                    totpScope = if (totpScope == BackupTotpExportScope.ALL) {
-                                        BackupTotpExportScope.NONE
-                                    } else {
-                                        BackupTotpExportScope.ALL
-                                    }
-                                },
+                                onToggle = { includeAutofill = !includeAutofill },
                                 spacing = 7.dp
                             )
-                            LaClaveSmoothCheckboxRow(
-                                label = s.backupCarryBoundTotp,
-                                checked = totpScope == BackupTotpExportScope.BOUND_ONLY,
-                                accentColor = accentColor,
-                                onAccent = onAccent,
-                                primaryText = primaryText,
-                                mutedText = mutedText,
-                                enabled = state.isOpen && !displayState.isProcessing,
-                                onToggle = {
-                                    totpScope = if (totpScope == BackupTotpExportScope.BOUND_ONLY) {
-                                        BackupTotpExportScope.NONE
-                                    } else {
-                                        BackupTotpExportScope.BOUND_ONLY
-                                    }
-                                },
-                                spacing = 7.dp
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LaClaveSmoothCheckboxRow(
+                                    label = s.backupCarryAllTotp,
+                                    checked = totpScope == BackupTotpExportScope.ALL,
+                                    accentColor = accentColor,
+                                    onAccent = onAccent,
+                                    primaryText = primaryText,
+                                    mutedText = mutedText,
+                                    enabled = state.isOpen && !displayState.isProcessing,
+                                    onToggle = {
+                                        totpScope = if (totpScope == BackupTotpExportScope.ALL) {
+                                            BackupTotpExportScope.NONE
+                                        } else {
+                                            BackupTotpExportScope.ALL
+                                        }
+                                    },
+                                    spacing = 7.dp
+                                )
+                                LaClaveSmoothCheckboxRow(
+                                    label = s.backupCarryBoundTotp,
+                                    checked = totpScope == BackupTotpExportScope.BOUND_ONLY,
+                                    accentColor = accentColor,
+                                    onAccent = onAccent,
+                                    primaryText = primaryText,
+                                    mutedText = mutedText,
+                                    enabled = state.isOpen && !displayState.isProcessing,
+                                    onToggle = {
+                                        totpScope = if (totpScope == BackupTotpExportScope.BOUND_ONLY) {
+                                            BackupTotpExportScope.NONE
+                                        } else {
+                                            BackupTotpExportScope.BOUND_ONLY
+                                        }
+                                    },
+                                    spacing = 7.dp
+                                )
+                            }
                         }
                     }
                 }
@@ -472,7 +546,8 @@ fun CryptoBackupDialogs(
                                 pwdInput,
                                 BackupExportOptions(
                                     includeAutofill = includeAutofill,
-                                    totpScope = totpScope
+                                    totpScope = totpScope,
+                                    includePasskeys = showPasskeyOption && includePasskeys
                                 )
                             )
                         } else {

@@ -132,6 +132,7 @@ import com.jc.laclave.core.totp.TotpConfig
 import com.jc.laclave.core.totp.TotpExchangeService
 import com.jc.laclave.core.totp.TotpGenerator
 import com.jc.laclave.ui.components.DrawerBottomActionBar
+import com.jc.laclave.ui.components.HotpBadgeIcon
 import com.jc.laclave.ui.components.LaClaveHaptics
 import com.jc.laclave.ui.components.TotpBadgeIcon
 import com.jc.laclave.ui.components.jellyClickable
@@ -228,7 +229,7 @@ fun TotpConfigTopDrawer(
     var workingPoolTotpId by remember(isOpen) { mutableStateOf(initialPoolTotpId) }
     var showImportedPicker by remember(isOpen) { mutableStateOf(false) }
 
-    // 聚合库内已绑定账号 TOTP 与导入暂存池 TOTP（按密码学指纹去重，已绑定条目标签优先保留）
+    // 聚合库内已绑定账号 TOTP/HOTP 与导入暂存池（按密码学指纹去重、保留最大 HOTP counter 并统计绑定数）
     val unifiedTotps = remember(importedTotps, boundNotes) {
         val map = linkedMapOf<String, UnifiedTotpItem>()
         for (bound in boundNotes) {
@@ -238,15 +239,25 @@ fun TotpConfigTopDrawer(
                 account = parsed.account.ifBlank { bound.fallbackAccount.trim() }
             )
             val fp = TotpExchangeService.secretFingerprint(filled)
-            map.putIfAbsent(
-                fp,
-                UnifiedTotpItem(
+            val existing = map[fp]
+            if (existing == null) {
+                map[fp] = UnifiedTotpItem(
                     fingerprint = fp,
                     poolId = null,
                     canonicalUri = OtpAuthParser.toCanonicalUri(filled),
                     config = filled
                 )
-            )
+            } else {
+                val mergedConfig = existing.config.copy(
+                    issuer = existing.config.issuer.ifBlank { filled.issuer },
+                    account = existing.config.account.ifBlank { filled.account },
+                    counter = if (existing.config.isHotp) maxOf(existing.config.counter, filled.counter) else existing.config.counter
+                )
+                map[fp] = existing.copy(
+                    config = mergedConfig,
+                    canonicalUri = OtpAuthParser.toCanonicalUri(mergedConfig)
+                )
+            }
         }
         for (pooled in importedTotps) {
             val fp = TotpExchangeService.secretFingerprint(pooled.config)
@@ -258,13 +269,14 @@ fun TotpConfigTopDrawer(
                     canonicalUri = pooled.uri,
                     config = pooled.config
                 )
-            } else if (existing.poolId == null) {
+            } else {
                 val mergedConfig = existing.config.copy(
                     issuer = existing.config.issuer.ifBlank { pooled.config.issuer },
-                    account = existing.config.account.ifBlank { pooled.config.account }
+                    account = existing.config.account.ifBlank { pooled.config.account },
+                    counter = if (existing.config.isHotp) maxOf(existing.config.counter, pooled.config.counter) else existing.config.counter
                 )
                 map[fp] = existing.copy(
-                    poolId = pooled.id,
+                    poolId = existing.poolId ?: pooled.id,
                     config = mergedConfig,
                     canonicalUri = OtpAuthParser.toCanonicalUri(mergedConfig)
                 )
@@ -272,13 +284,14 @@ fun TotpConfigTopDrawer(
         }
         map.values.toList()
     }
-    val otherBoundFingerprints = remember(boundNotes, currentEditingNoteId) {
-        boundNotes
-            .asSequence()
-            .filter { it.noteId != currentEditingNoteId }
-            .mapNotNull { OtpAuthParser.parseOtpAuthUri(it.uri) }
-            .map { TotpExchangeService.secretFingerprint(it) }
-            .toSet()
+    val boundCountByFingerprint = remember(boundNotes) {
+        val counts = HashMap<String, Int>()
+        for (bound in boundNotes) {
+            val parsed = OtpAuthParser.parseOtpAuthUri(bound.uri) ?: continue
+            val fp = TotpExchangeService.secretFingerprint(parsed)
+            counts[fp] = (counts[fp] ?: 0) + 1
+        }
+        counts
     }
     val workingFingerprint = remember(workingUri) {
         workingUri?.takeIf { it.isNotBlank() }
@@ -666,7 +679,7 @@ fun TotpConfigTopDrawer(
                                     accountTitle = accountTitle,
                                     accountName = accountName,
                                     workingFingerprint = workingFingerprint,
-                                    otherBoundFingerprints = otherBoundFingerprints,
+                                    boundCountByFingerprint = boundCountByFingerprint,
                                     accent = accent,
                                     isDark = isDark,
                                     slotBg = slotBg,
@@ -1373,14 +1386,20 @@ private fun AddedTotpBadgeCard(
     val config = remember(totpUri) { OtpAuthParser.parseOtpAuthUri(totpUri) }
     val snapshot = rememberTotpSnapshot(totpUri)
 
+    val s = LocalAppStrings.current
+    val isHotp = config?.isHotp == true
     val issuerTitle = config?.issuer?.takeIf { it.isNotBlank() }
         ?: fallbackIssuer.takeIf { it.isNotBlank() }
-        ?: LocalAppStrings.current.totpDefaultIssuer
+        ?: s.totpDefaultIssuer
     val accountSubtitle = config?.account?.takeIf { it.isNotBlank() }
         ?: fallbackAccount.takeIf { it.isNotBlank() }
-        ?: LocalAppStrings.current.totpDigitsPeriod(config?.digits ?: 6, config?.period ?: 30)
+        ?: if (isHotp) {
+            s.hotpDigitsCounter(config?.digits ?: 6, config?.counter ?: 0L)
+        } else {
+            s.totpDigitsPeriod(config?.digits ?: 6, config?.period ?: 30)
+        }
 
-    val isExpiring = snapshot != null && TotpGenerator.isExpiringSoon(snapshot.remainingSeconds)
+    val isExpiring = !isHotp && snapshot != null && TotpGenerator.isExpiringSoon(snapshot.remainingSeconds)
     val ringColor by animateColorAsState(
         targetValue = if (isExpiring) dangerColor else accent,
         animationSpec = tween(220),
@@ -1436,36 +1455,53 @@ private fun AddedTotpBadgeCard(
                 softWrap = false
             )
 
-            Box(
-                modifier = Modifier.size(44.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokePx = 3.5.dp.toPx()
-                    drawArc(
-                        color = ringTrackColor,
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        style = Stroke(width = strokePx)
-                    )
-                    drawArc(
-                        color = ringColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f * steppedProgress.value.coerceIn(0f, 1f),
-                        useCenter = false,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            if (isHotp) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ringTrackColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = HotpBadgeIcon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-                Text(
-                    text = snapshot?.remainingSeconds?.toString() ?: "--",
-                    fontSize = dimens.textSm,
-                    fontWeight = LaClaveBoldWeight,
-                    color = ringColor,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    softWrap = false
-                )
+            } else {
+                Box(
+                    modifier = Modifier.size(44.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 3.5.dp.toPx()
+                        drawArc(
+                            color = ringTrackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = strokePx)
+                        )
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * steppedProgress.value.coerceIn(0f, 1f),
+                            useCenter = false,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+                    Text(
+                        text = snapshot?.remainingSeconds?.toString() ?: "--",
+                        fontSize = dimens.textSm,
+                        fontWeight = LaClaveBoldWeight,
+                        color = ringColor,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
@@ -1477,7 +1513,7 @@ private fun ImportedTotpPickerPanel(
     accountTitle: String,
     accountName: String,
     workingFingerprint: String?,
-    otherBoundFingerprints: Set<String>,
+    boundCountByFingerprint: Map<String, Int>,
     accent: Color,
     isDark: Boolean,
     slotBg: Color,
@@ -1486,24 +1522,19 @@ private fun ImportedTotpPickerPanel(
     onPickItem: (UnifiedTotpItem) -> Unit
 ) {
     val dimens = LocalLaClaveDimens.current
-    val rankedItems = remember(unifiedTotps, accountTitle, accountName, otherBoundFingerprints) {
+    val rankedItems = remember(unifiedTotps, accountTitle, accountName) {
         unifiedTotps
             .map { item ->
-                val isBoundByOther = item.fingerprint in otherBoundFingerprints
-                val score = if (isBoundByOther) {
-                    0
-                } else {
-                    VaultMatcher.scoreTotpAffinity(
-                        accountTitle = accountTitle,
-                        accountName = accountName,
-                        issuer = item.config.issuer,
-                        totpAccount = item.config.account
-                    )
-                }
+                val score = VaultMatcher.scoreTotpAffinity(
+                    accountTitle = accountTitle,
+                    accountName = accountName,
+                    issuer = item.config.issuer,
+                    totpAccount = item.config.account
+                )
                 RankedTotpPickerItem(
                     item = item,
                     affinityScore = score,
-                    isRecommended = !isBoundByOther && score >= 40
+                    isRecommended = score >= 40
                 )
             }
             .sortedWith { a, b ->
@@ -1546,20 +1577,24 @@ private fun ImportedTotpPickerPanel(
             items(rankedItems, key = { it.item.fingerprint }) { entry ->
                 val item = entry.item
                 val isSelected = workingFingerprint != null && workingFingerprint == item.fingerprint
-                val isBoundByOther = !isSelected && item.fingerprint in otherBoundFingerprints
-                val isRecommended = !isBoundByOther && entry.isRecommended
+                val boundCount = boundCountByFingerprint[item.fingerprint] ?: 0
+                val isRecommended = entry.isRecommended
                 val s = LocalAppStrings.current
                 val displayIssuer = item.config.issuer.ifBlank { s.totpUnnamedIssuer }
-                val displayAccount = item.config.account.ifBlank { s.totpDigitsPeriod(item.config.digits, item.config.period) }
+                val displayAccount = item.config.account.ifBlank {
+                    if (item.config.isHotp) {
+                        s.hotpDigitsCounter(item.config.digits, item.config.counter)
+                    } else {
+                        s.totpDigitsPeriod(item.config.digits, item.config.period)
+                    }
+                }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (isSelected) accent.copy(alpha = if (isDark) 0.18f else 0.10f) else Color.Transparent)
-                        .then(
-                            if (isBoundByOther) Modifier else Modifier.jellyClickable { onPickItem(item) }
-                        )
+                        .jellyClickable { onPickItem(item) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -1569,7 +1604,6 @@ private fun ImportedTotpPickerPanel(
                         modifier = Modifier
                             .weight(1f)
                             .padding(end = 8.dp)
-                            .alpha(if (isBoundByOther) 0.45f else 1f)
                     ) {
                         Box(
                             modifier = Modifier
@@ -1579,7 +1613,7 @@ private fun ImportedTotpPickerPanel(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = TotpBadgeIcon,
+                                imageVector = if (item.config.isHotp) HotpBadgeIcon else TotpBadgeIcon,
                                 contentDescription = null,
                                 tint = if (isSelected) accent else muted,
                                 modifier = Modifier.size(16.dp)
@@ -1602,7 +1636,7 @@ private fun ImportedTotpPickerPanel(
                                 )
                                 if (isRecommended) {
                                     Text(
-                                        text = LocalAppStrings.current.totpRecommendedBadge,
+                                        text = s.totpRecommendedBadge,
                                         fontSize = dimens.textXs,
                                         fontWeight = LaClaveBoldWeight,
                                         color = accent,
@@ -1622,27 +1656,30 @@ private fun ImportedTotpPickerPanel(
                             )
                         }
                     }
-                    when {
-                        isSelected -> {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = LocalAppStrings.current.cdSelected,
-                                tint = accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        isBoundByOther -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (boundCount > 0) {
                             Text(
-                                text = LocalAppStrings.current.totpBoundBadge,
+                                text = s.totpBoundCountBadge(boundCount),
                                 fontSize = dimens.textXs,
                                 fontWeight = LaClaveBoldWeight,
-                                color = muted.copy(alpha = 0.78f),
+                                color = if (isSelected) accent else muted.copy(alpha = 0.85f),
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(7.dp))
-                                    .background(slotBg)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .background(if (isSelected) accent.copy(alpha = if (isDark) 0.20f else 0.12f) else slotBg)
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = s.cdSelected,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }

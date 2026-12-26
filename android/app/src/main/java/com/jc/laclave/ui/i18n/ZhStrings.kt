@@ -72,6 +72,7 @@ object ZhStrings : AppStrings {
 
     override val vaultEmpty = "目前无任何账号信息"
     override val vaultBackToCategories = "返回归档"
+    override val vaultHoldCardToEditHint = "长按卡片以编辑"
     override val cdFilterAutofill = "筛选已配置自动填充"
     override val cdFilterTotp = "筛选已配置 TOTP"
     override val vaultSortOldest = "添加时间（旧到新）"
@@ -156,6 +157,12 @@ object ZhStrings : AppStrings {
     override val settingsAllowScreenshotSub = "密码明文状态下截屏"
     override val settingsAllowPasswordCopy = "密码复制权限"
     override val settingsAllowPasswordCopySub = "密码明文状态下复制"
+    override val settingsForegroundAutoLock = "前台自动锁定"
+    override val settingsForegroundAutoLockSub = "前台无操作计时锁定"
+    override val settingsBackgroundAutoLock = "后台自动锁定"
+    override val settingsBackgroundAutoLockSub = "进入后台计时锁定"
+    override val cdDecreaseAutoLock = "减少自动锁定时间"
+    override val cdIncreaseAutoLock = "增加自动锁定时间"
 
     override val settingsGroupData = "数据管理"
     override val settingsCryptoExport = "加密导出密码本"
@@ -174,7 +181,7 @@ object ZhStrings : AppStrings {
     override val settingsFooterJumpReleaseToast = "即将跳转官方仓库下载页..."
 
     override val confirmDeleteNoteTitle = "删除账号"
-    override val confirmDeleteNoteMessage = "确定要永久删除这条账号记录吗？删除后无法恢复。"
+    override val confirmDeleteNoteMessage = "确定要永久删除这条账号记录吗？\n删除后无法恢复。"
     override val confirmDeleteNoteAction = "删除"
     override val confirmReassignColorsTitle = "随机重分配颜色"
     override val confirmReassignColorsMessage = "确定为当前所有分类重新随机分配颜色吗？"
@@ -257,11 +264,15 @@ object ZhStrings : AppStrings {
     override val cdVerifyGenerate = "验证并生成"
 
     override val pwdGenTitle = "随机密码生成"
+    override val pwdGenPassphraseTitle = "随机短语生成"
     override val pwdGenSaved = "已保存"
     override val pwdGenSaveSettings = "保存设置"
     override val pwdGenLength = "长度"
+    override val pwdGenWordCount = "词数"
     override fun pwdGenLengthUnit(length: Int) = "$length 位"
+    override fun pwdGenWordCountUnit(count: Int) = "$count 词"
     override val pwdGenIncludeChars = "包含字符"
+    override val pwdGenPassphraseMode = "记忆短语"
     override val pwdGenUpper = "大写 A-Z"
     override val pwdGenLower = "小写 a-z"
     override val pwdGenDigits = "数字 0-9"
@@ -271,11 +282,29 @@ object ZhStrings : AppStrings {
     override val cdRegeneratePassword = "重新生成密码"
     override val cdDecreaseLength = "减少长度"
     override val cdIncreaseLength = "增加长度"
+    override val cdDecreaseWordCount = "减少词数"
+    override val cdIncreaseWordCount = "增加词数"
     override fun cdLengthSlider(length: Int) = "密码长度调节标尺，当前 $length 位"
+    override fun cdWordCountSlider(count: Int) = "短语词数调节标尺，当前 $count 词"
+    override val cdCopyGeneratedPassword = "复制刚生成的密码"
 
     override val aboutBackToIntro = "回到简介"
     override val aboutChangelog = "更新日志"
-    override val aboutCurrentTag = "v1.3.0 (当前)"
+    override val aboutCurrentTag = "v1.3.5 (当前)"
+    override val aboutV135Items = listOf(
+        "- 新增：离线通行密钥，含账号绑定与管理",
+        "- 新增：第三方密码本导入支持迁移通行密钥",
+        "- 新增：多账号绑定同一TOTP，支持 HOTP",
+        "- 新增：TOTP 导入源扩展",
+        "- 新增：随机短语生成，支持 3 至 6 词调节",
+        "- 新增：生成随机密码后可临时一键复制使用",
+        "- 新增：设置页自定义前台与后台自动锁定时间",
+        "- 优化：加密备份支持按需携带通行密钥",
+        "- 优化：自动填充与通行密钥设置整合及引导",
+        "- 优化：切换语言与密码抽屉的平滑文字动效",
+        "- 优化：仓库分类内页新增轻提示，长按可编辑",
+        "- 修复：切回前台自动锁定计时与页面返回态"
+    )
     override val aboutV130Items = listOf(
         "- 新增：纯离线 TOTP 验证及其系列功能",
         "- 新增：离线扫码模块，服务于 TOTP 导入",
@@ -379,6 +408,7 @@ object ZhStrings : AppStrings {
     override val thirdPartyMetricAutofill = "自动填充"
     override fun thirdPartyCountUnit(count: Int) = "$count 条"
     override fun thirdPartyEnrichedSummary(count: Int) = "补全已有 $count 条"
+    override fun thirdPartyPasskeySummary(count: Int) = "通行密钥 $count 条"
     override fun thirdPartyDuplicateSummary(count: Int) = "忽略重复 $count 条"
     override fun thirdPartySkippedSummary(count: Int) = "跳过非登录项 $count 条"
     override val thirdPartyPlaintextReminder = "第三方明文导出文件含未加密密码\n导入完成后请立即彻底删除原文件"
@@ -424,6 +454,8 @@ object ZhStrings : AppStrings {
     override val cdDeleteItem = "删除此项"
     override val totpManageDeleteOneTitle = "确认删除此 TOTP？"
     override val totpManageDeleteBoundDesc = "确认后将仅解除该账号的绑定并永久移除此项\n（该账号本身将完整保留）"
+    override fun totpManageDeleteMultiBoundDesc(count: Int) =
+        "确认后将解除 $count 个账号的绑定并永久移除此项\n（这些账号本身将完整保留）"
     override val totpManageDeleteUnboundDesc = "确认后将从 TOTP 列表中永久移除此项\n此操作不可恢复"
     override val totpManageConfirmDelete = "确认删除"
     override val totpManageClearAllTitle = "确认清空全部 TOTP？"
@@ -542,11 +574,12 @@ object ZhStrings : AppStrings {
         else -> "未在文件中识别到有效账号记录"
     }
     override fun toastThirdPartyParseFailed(reason: String) = "导入解析失败: $reason"
-    override fun toastThirdPartyImportSuccess(newCount: Int, enrichedCount: Int, totpCount: Int): String {
+    override fun toastThirdPartyImportSuccess(newCount: Int, enrichedCount: Int, totpCount: Int, passkeyCount: Int): String {
         val parts = buildList {
             if (newCount > 0) add("新增 $newCount 条")
             if (enrichedCount > 0) add("补全 $enrichedCount 条")
             if (totpCount > 0) add("TOTP $totpCount 条")
+            if (passkeyCount > 0) add("通行密钥 $passkeyCount 条")
         }
         return "第三方密码本导入成功\n${parts.joinToString("，")}"
     }
@@ -568,7 +601,7 @@ object ZhStrings : AppStrings {
     override val toastTotpCopied = "验证码已复制"
 
     override val totpManualEmpty = "请输入密钥或 otpauth:// 链接"
-    override val totpManualInvalidUri = "无效的 OTPAuth 链接（仅支持 TOTP）"
+    override val totpManualInvalidUri = "无效的 OTPAuth 链接（支持 TOTP / HOTP / Steam）"
     override val totpManualUseSettingsMigration = "批量迁移码请在「设置 → TOTP 导入」中导入"
     override val totpManualKeyTooShort = "密钥长度过短，请输入完整 Base32 密钥"
     override val totpManualInvalidBase32 = "密钥格式无效，需包含有效 Base32 字符"
@@ -621,13 +654,98 @@ object ZhStrings : AppStrings {
     override val errTotpUnsupportedEnteEncrypted = "暂不支持加密 Ente Auth 备份，请在 Ente Auth 中导出纯文本 (Plain text)"
     override val errTotpUnsupportedBwEncrypted = "暂不支持加密 Bitwarden JSON，请导出未加密 JSON 后再导入"
     override val errTotpUnsupportedAegisEncrypted = "暂不支持 scrypt 加密的 Aegis 文件，请在 Aegis 中导出未加密 JSON 或通用 OTPAuth 文本"
+    override val errTotpUnsupportedStratumEncrypted = "暂不支持 Argon2id 加密的 Stratum (.authpro) 备份，请在 Stratum 中导出无密码 JSON 后再导入"
     override val errTotpJsonUnrecognized = "暂无法识别该 JSON 结构，请确认所选应用或导出文件是否正确"
     override val errTotpBackupCorrupt = "La Clave TOTP 备份格式损坏"
     override val errTotpBackupChecksumMismatch = "TOTP 备份文件校验和不匹配，可能已损坏"
     override val errTotpDecryptHintLaClave = "检测到 La Clave 加密 TOTP 备份，请输入导出密码"
     override val errTotpDecryptHint2Fas = "检测到加密的 2FAS 备份，请输入解密密码"
     override val errTotpDecryptHintAndOtp = "检测到加密的 andOTP 备份，请输入解密密码"
+    override val errTotpDecryptHintStratumLegacy = "检测到旧版加密的 Stratum 备份，请输入解密密码"
     override val errTotpDecryptFailed = "解密失败：密码错误或备份文件已损坏"
     override val errTotp2FasDecryptFailed = "2FAS 解密失败：密码错误或备份已损坏"
     override val errTotpAndOtpDecryptFailed = "andOTP 解密失败：密码错误或文件已损坏"
+    override val errTotpStratumDecryptFailed = "Stratum 解密失败：密码错误或备份已损坏"
+    override fun hotpDigitsCounter(digits: Int, counter: Long) = "HOTP · $digits 位 · #$counter"
+    override fun totpBoundCountBadge(count: Int) = "已绑定 ${count}x"
+    override val cdRefreshHotp = "生成下一组 HOTP 验证码"
+
+    override val passkeyUnlockToSignIn = "解锁 La Clave 以登录"
+    override val passkeyBioSubCreate = "验证身份以创建通行密钥"
+    override val passkeyBioSubGet = "验证身份以使用通行密钥登录"
+    override val passkeyCancelCreate = "取消创建"
+    override val passkeyCancelSignIn = "取消登录"
+    override val passkeyCreateTitle = "创建通行密钥"
+    override val passkeySignInTitle = "选择通行密钥"
+    override val passkeyConfirmOriginTitle = "确认来源并登录"
+    override val passkeyUserLabel = "账号"
+    override val passkeyBindSectionLabel = "关联方式"
+    override val passkeySaveStandalone = "仅独立保存"
+    override val passkeySaveStandaloneDesc = "不关联现有密码本条目"
+    override val passkeyNativeAppNotice = "离线环境无法联机校验应用域名，\n请确认此应用可信后再创建并绑定来源。"
+    override val passkeyOriginMismatchWarning = "当前应用签名与记录的来源不一致，\n请仔细核对应用名称后再授权登录。"
+    override val passkeyCreateAction = "创建通行密钥"
+    override val passkeySignInAction = "确认登录"
+    override val passkeyTrustAndSignInAction = "信任并登录"
+    override val passkeyCreateFailedToast = "创建通行密钥失败"
+    override val passkeySignInFailedToast = "通行密钥签名失败"
+    override val passkeyDuplicateExistsToast = "该账号已存在相同的通行密钥"
+    override val passkeyNoMatchingToast = "未找到匹配的通行密钥"
+
+    override val settingsGroupAutofillPasskey = "自动填充与通行密钥"
+    override val settingsAutofillPasskeyService = "自动填充与通行密钥服务"
+    override val settingsPasskeyManage = "已有通行密钥管理"
+    override val settingsPasskeyManageSub = "查看、解绑和删除已有通行密钥"
+    override val settingsPasskeyOpenSettingsFailToast = "无法打开系统通行密钥设置页，请手动前往设置开启"
+    override val passkeyManageTitle = "已有通行密钥"
+    override val passkeyManageEmpty = "暂无已保存的通行密钥"
+    override val passkeyManageBoundTag = "已绑定"
+    override val passkeyManageUnboundTag = "未绑定"
+    override val passkeyManageUnlinkAction = "解除关联"
+    override val passkeyManageUnlinkOneTitle = "确认解绑此通行密钥？"
+    override val passkeyManageUnlinkDesc = "解绑后仅取消应用内关联，不影响正常登录\n（通行密钥本身将完整保留，后续可随时重绑）"
+    override val passkeyManageConfirmUnlink = "确认解绑"
+    override val passkeyManageDeleteOneTitle = "确认删除此通行密钥？"
+    override val passkeyManageDeleteBoundDesc = "删除后将无法再使用此通行密钥登录该站点\n（关联账号本身将完整保留，此操作不可恢复）"
+    override val passkeyManageDeleteStandaloneDesc = "删除后将无法再使用此通行密钥登录该站点\n此操作不可恢复"
+    override val passkeyManageConfirmDelete = "确认删除"
+    override fun passkeyManageConfirmDeleteCountdown(countdown: Int) =
+        if (countdown > 0) "确认删除 (${countdown}s)" else "确认删除"
+    override val passkeyManageClearAllTitle = "确认清空全部通行密钥？"
+    override fun passkeyManageClearAllDesc(total: Int, bound: Int): String = if (bound > 0) {
+        "确认后将永久移除全部 $total 项通行密钥\n（含 $bound 项已绑定账号，账号本身完整保留）\n删除后需回原站点重注册，清空后无法恢复"
+    } else {
+        "确认后将永久移除全部 $total 项通行密钥\n删除后需回原站点重注册，清空后无法恢复"
+    }
+    override val toastPasskeyLinked = "已关联此通行密钥"
+    override val toastPasskeyUnlinked = "已解除与当前账号的关联"
+    override val toastPasskeyDeleted = "已删除该通行密钥"
+    override val toastPasskeyClearedAll = "已清空全部通行密钥"
+    override val editorPasskeyLabel = "通行密钥"
+    override val passkeyDetailTitle = "关联通行密钥"
+    override val passkeyDetailConfirmUnlinkAction = "确认解除"
+    override val passkeyDetailConfirmUnlinkPrompt = "确认解绑此通行密钥吗？"
+    override val passkeyDetailLinkFromExisting = "从已有的通行密钥添加"
+    override val passkeyDetailNoUnbound = "暂无可关联的未绑定通行密钥"
+    override fun passkeyDetailCreatedDate(date: String) = "创建于 $date"
+    override fun passkeyDetailLastUsedDate(date: String) = "最近使用 $date"
+    override val passkeyDetailNeverUsed = "尚未使用"
+    override val passkeyDetailAppTag = "应用"
+    override val passkeyDetailSiteTag = "网址"
+    override val passkeyDetailDeleteAppWarning = "删除后\n需前往原应用重新注册\n此操作不可恢复"
+    override val passkeyDetailDeleteSiteWarning = "删除后\n需前往原网址重新注册\n此操作不可恢复"
+    override val passkeyGuideTabTitle = "通行密钥"
+    override val passkeyGuideIntro = "通行密钥（Passkey）可替代传统密码，验证生物识别或 PIN 即可安全登录网站与应用。所有私钥均严格加密保存在本地，零云端上传。"
+    override val passkeyGuideFaqPairs = listOf(
+        "如何开启通行密钥？" to "需 Android 14 及以上系统。打开「自动填充与通行密钥服务」开关，在系统设置中将 La Clave 设为首选服务（或于其他服务中勾选启用）即可。使用 Chrome 浏览器时，还需在 Chrome「设置 → 自动填充服务」中切换为「使用其他服务」。",
+        "如何添加通行密钥？" to "在支持通行密钥的网站或应用账号安全页选择「创建通行密钥」，系统弹出凭据选择框时点选 La Clave 并完成解锁验证。创建时可直接关联同域已有账号，也可选择「仅独立保存」。",
+        "添加了未绑定的密钥，如何绑定账号？" to "若密码本中存在匹配的账号，长按打开该账号编辑抽屉时，系统会自动识别并在右侧显示灰色的「通行密钥」入口条；轻触进入后即可在推荐列表中直接点选并保存关联。此前手动解绑但未删除的密钥也可通过同入口随时重绑。",
+        "独立保存且不绑定账号时，能否正常使用？" to "完全可以。通行密钥登录时按网站域名或应用身份自动匹配，不依赖密码本条目关联，独立保存或解绑后均不影响网页与应用正常登录，且加密备份会完整携带所有通行密钥。"
+    )
+    override val cdPasskeyConfigured = "已关联通行密钥"
+    override val cdFilterPasskey = "仅看通行密钥"
+    override val backupCarryPasskeys = "通行密钥"
+    override val errBackupPasskeyVaultMismatch = "备份通行密钥区块已损坏：校验和不匹配"
+    override fun toastRestoreV2WithPasskeySuccess(notesCount: Int, totpCount: Int, passkeyCount: Int) =
+        "已通过 V2 安全格式成功恢复\n账号 $notesCount 条，TOTP $totpCount 条，通行密钥 $passkeyCount 条"
 }

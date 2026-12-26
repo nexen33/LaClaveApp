@@ -146,6 +146,8 @@ class I18nAndVaultLayoutTest {
                 s.thirdPartyDetectedSource("Bitwarden"),
                 s.thirdPartyCountUnit(3),
                 s.thirdPartyEnrichedSummary(2),
+                s.thirdPartyPasskeySummary(2),
+                s.thirdPartyPasskeySummary(1),
                 s.thirdPartyDuplicateSummary(1),
                 s.thirdPartySkippedSummary(1),
                 s.totpExportCount(7),
@@ -153,6 +155,10 @@ class I18nAndVaultLayoutTest {
                 s.totpManageClearAllDesc(10, 4),
                 s.totpManageConfirmClear(5),
                 s.totpManageConfirmClear(0),
+                s.passkeyManageConfirmDeleteCountdown(3),
+                s.passkeyManageConfirmDeleteCountdown(0),
+                s.passkeyManageClearAllDesc(6, 2),
+                s.passkeyManageClearAllDesc(4, 0),
                 s.afSaveUiDescription("github.com"),
                 s.afSaveTargetHttp("http://example.com"),
                 s.afSaveTargetBound("github.com"),
@@ -207,5 +213,17 @@ class I18nAndVaultLayoutTest {
         } finally {
             AppStringsRegistry.update(null, "zh")
         }
+    }
+
+    @Test
+    fun autoLockSubtitlesRespectSingleLineLengthBudgetInEnAndDe() {
+        val maxRefLen = EnStrings.settingsPinStandardSub.length // "Changing resets PIN" = 19
+        assertTrue(EnStrings.settingsForegroundAutoLockSub.length <= maxRefLen)
+        assertTrue(EnStrings.settingsBackgroundAutoLockSub.length <= maxRefLen)
+        assertTrue(DeStrings.settingsForegroundAutoLockSub.length <= maxRefLen)
+        assertTrue(DeStrings.settingsBackgroundAutoLockSub.length <= maxRefLen)
+        assertTrue(ZhStrings.vaultHoldCardToEditHint.isNotBlank())
+        assertTrue(EnStrings.vaultHoldCardToEditHint.isNotBlank())
+        assertTrue(DeStrings.vaultHoldCardToEditHint.isNotBlank())
     }
 }

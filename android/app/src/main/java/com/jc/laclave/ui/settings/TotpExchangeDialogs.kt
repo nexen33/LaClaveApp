@@ -102,6 +102,7 @@ private val ORDERED_IMPORT_SOURCES = listOf(
     TotpImportSource.LACLAVE,
     TotpImportSource.TWOFAS,
     TotpImportSource.GOOGLE_AUTH,
+    TotpImportSource.STRATUM,
     TotpImportSource.AEGIS,
     TotpImportSource.BITWARDEN,
     TotpImportSource.LASTPASS,

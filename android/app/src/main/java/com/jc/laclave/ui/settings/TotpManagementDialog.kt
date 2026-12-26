@@ -305,7 +305,11 @@ fun TotpManagementDialog(
                                         val s = LocalAppStrings.current
                                         val issuerLabel = entry.config.issuer.ifBlank { s.totpUnnamedIssuer }
                                         val accountLabel = entry.config.account.ifBlank {
-                                            s.totpDigitsPeriod(entry.config.digits, entry.config.period)
+                                            if (entry.config.isHotp) {
+                                                s.hotpDigitsCounter(entry.config.digits, entry.config.counter)
+                                            } else {
+                                                s.totpDigitsPeriod(entry.config.digits, entry.config.period)
+                                            }
                                         }
                                         Row(
                                             modifier = Modifier
@@ -362,7 +366,7 @@ fun TotpManagementDialog(
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Text(
-                                                            text = LocalAppStrings.current.totpBoundBadge,
+                                                            text = s.totpBoundCountBadge(entry.boundNotes.size),
                                                             fontSize = 10.5.sp,
                                                             fontWeight = LaClaveBoldWeight,
                                                             color = tealAccent,
@@ -424,7 +428,11 @@ fun TotpManagementDialog(
                     val s = LocalAppStrings.current
                     val issuerLabel = targetEntry.config.issuer.ifBlank { s.totpUnnamedIssuer }
                     val accountLabel = targetEntry.config.account.ifBlank {
-                        s.totpDigitsPeriod(targetEntry.config.digits, targetEntry.config.period)
+                        if (targetEntry.config.isHotp) {
+                            s.hotpDigitsCounter(targetEntry.config.digits, targetEntry.config.counter)
+                        } else {
+                            s.totpDigitsPeriod(targetEntry.config.digits, targetEntry.config.period)
+                        }
                     }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -479,7 +487,7 @@ fun TotpManagementDialog(
                                         .padding(horizontal = 7.dp, vertical = 3.dp)
                                 ) {
                                     Text(
-                                        text = s.totpBoundBadge,
+                                        text = s.totpBoundCountBadge(targetEntry.boundNotes.size),
                                         fontSize = 10.5.sp,
                                         fontWeight = LaClaveBoldWeight,
                                         color = dangerColor
@@ -490,10 +498,10 @@ fun TotpManagementDialog(
 
                         Spacer(Modifier.height(12.dp))
 
-                        val warningBody = if (targetEntry.isBound) {
-                            s.totpManageDeleteBoundDesc
-                        } else {
-                            s.totpManageDeleteUnboundDesc
+                        val warningBody = when {
+                            targetEntry.boundNotes.size > 1 -> s.totpManageDeleteMultiBoundDesc(targetEntry.boundNotes.size)
+                            targetEntry.isBound -> s.totpManageDeleteBoundDesc
+                            else -> s.totpManageDeleteUnboundDesc
                         }
                         Text(
                             text = warningBody,

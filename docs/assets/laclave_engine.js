@@ -710,7 +710,7 @@
         <div class="slide-content mode-single ${enterClass}">
           <div class="slide-meta">
             <div class="slide-num-row">
-              <span class="slide-num" style="color:${slideMeta.accent}">${slideMeta.num} / 08</span>
+              <span class="slide-num" style="color:${slideMeta.accent}">${slideMeta.num} / ${String(DATA.slides.length).padStart(2, "0")}</span>
               <span class="slide-en-tag">${slideText.tag}</span>
             </div>
             <h3 class="slide-title">${slideText.title}</h3>
@@ -730,7 +730,7 @@
         <div class="slide-content mode-dual ${enterClass}">
           <div class="slide-meta">
             <div class="slide-num-row">
-              <span class="slide-num" style="color:${slideMeta.accent}">${slideMeta.num} / 08</span>
+              <span class="slide-num" style="color:${slideMeta.accent}">${slideMeta.num} / ${String(DATA.slides.length).padStart(2, "0")}</span>
               <span class="slide-en-tag">${slideText.tag}</span>
             </div>
             <h3 class="slide-title">${slideText.title}</h3>
@@ -990,7 +990,7 @@
         document.querySelectorAll("[data-i18n]").forEach((el) => {
           const key = el.getAttribute("data-i18n");
           if (dict[key] === undefined) return;
-          if (key === "featuresSub") {
+          if (key === "featuresSub" || key === "heroSub") {
             el.innerHTML = dict[key];
           } else {
             el.textContent = dict[key];

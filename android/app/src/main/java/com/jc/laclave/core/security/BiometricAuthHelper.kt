@@ -57,13 +57,17 @@ object BiometricAuthHelper {
         onSuccess: () -> Unit,
         onFallbackToPin: () -> Unit,
         subtitleOverride: String? = null,
-        onCancel: (() -> Unit)? = null
+        onCancel: (() -> Unit)? = null,
+        fallbackOnBusy: Boolean = false
     ) {
         if (!canAuthenticate(activity)) {
             onFallbackToPin()
             return
         }
-        if (!isPromptActive.compareAndSet(false, true)) return
+        if (!isPromptActive.compareAndSet(false, true)) {
+            if (fallbackOnBusy) onFallbackToPin()
+            return
+        }
 
         val executor = ContextCompat.getMainExecutor(activity)
         val callback = object : BiometricPrompt.AuthenticationCallback() {

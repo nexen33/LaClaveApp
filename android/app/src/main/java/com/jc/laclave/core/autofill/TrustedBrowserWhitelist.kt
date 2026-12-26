@@ -26,16 +26,21 @@ object TrustedBrowserWhitelist {
     private val OEM_SYSTEM_BROWSERS: Set<String> = setOf(
         // 小米 / HyperOS / Redmi
         "com.android.browser",
+        "com.mi.browser",
         "com.mi.globalbrowser",
         // 华为 / 荣耀
         "com.huawei.browser",
+        "com.honor.browser",
         "com.hihonor.browser",
+        "com.hihonor.baidu.browser",
         // OPPO / 一加 / 真我 ColorOS
         "com.heytap.browser",
+        "com.oplus.browser",
         "com.coloros.browser",
         "com.nearme.browser",
         // vivo / iQOO OriginOS
         "com.vivo.browser",
+        "com.iqoo.browser",
         // 魅族 Flyme
         "com.meizu.browser",
         // 努比亚 / 中兴
@@ -114,6 +119,19 @@ object TrustedBrowserWhitelist {
         }
 
         return false
+    }
+
+    /**
+     * 校验调用方是否为本机只读系统分区预装的全球主流厂商 OEM 浏览器（拒绝任何用户态第三方 APK 伪冒）
+     */
+    fun isInstalledOemSystemBrowser(context: Context, packageName: String): Boolean {
+        if (packageName.isBlank() || packageName !in OEM_SYSTEM_BROWSERS) return false
+        return try {
+            val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
+            (appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+        } catch (_: Exception) {
+            false
+        }
     }
 
     @Suppress("DEPRECATION")

@@ -102,6 +102,85 @@ val TotpBadgeIcon: ImageVector by lazy(LazyThreadSafetyMode.PUBLICATION) {
 }
 
 /**
+ * 全局正方形 HO/TP 矢量图标（24x24 视口，与 TotpBadgeIcon 同源无衬线宽体几何轮廓）
+ */
+val HotpBadgeIcon: ImageVector by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    ImageVector.Builder(
+        name = "HotpBadge",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        val fill = SolidColor(Color.Black)
+
+        // 上左：H (x: 2.0..10.5, y: 2.0..10.8)
+        path(fill = fill) {
+            moveTo(2.0f, 2.0f)
+            lineTo(4.4f, 2.0f)
+            lineTo(4.4f, 5.25f)
+            lineTo(8.1f, 5.25f)
+            lineTo(8.1f, 2.0f)
+            lineTo(10.5f, 2.0f)
+            lineTo(10.5f, 10.8f)
+            lineTo(8.1f, 10.8f)
+            lineTo(8.1f, 7.55f)
+            lineTo(4.4f, 7.55f)
+            lineTo(4.4f, 10.8f)
+            lineTo(2.0f, 10.8f)
+            close()
+        }
+
+        // 上右：O 环 (x: 12.0..22.0, y: 2.0..10.8)
+        path(fill = fill) {
+            moveTo(17.0f, 1.85f)
+            curveTo(19.95f, 1.85f, 22.0f, 3.72f, 22.0f, 6.4f)
+            curveTo(22.0f, 9.08f, 19.95f, 10.95f, 17.0f, 10.95f)
+            curveTo(14.05f, 10.95f, 12.0f, 9.08f, 12.0f, 6.4f)
+            curveTo(12.0f, 3.72f, 14.05f, 1.85f, 17.0f, 1.85f)
+            close()
+            moveTo(17.0f, 4.05f)
+            curveTo(15.48f, 4.05f, 14.45f, 5.0f, 14.45f, 6.4f)
+            curveTo(14.45f, 7.8f, 15.48f, 8.75f, 17.0f, 8.75f)
+            curveTo(18.52f, 8.75f, 19.55f, 7.8f, 19.55f, 6.4f)
+            curveTo(19.55f, 5.0f, 18.52f, 4.05f, 17.0f, 4.05f)
+            close()
+        }
+
+        // 下左：T (x: 2.0..10.5, y: 13.2..22.0)
+        path(fill = fill) {
+            moveTo(2.0f, 13.2f)
+            lineTo(10.5f, 13.2f)
+            lineTo(10.5f, 15.55f)
+            lineTo(7.45f, 15.55f)
+            lineTo(7.45f, 22.0f)
+            lineTo(5.05f, 22.0f)
+            lineTo(5.05f, 15.55f)
+            lineTo(2.0f, 15.55f)
+            close()
+        }
+
+        // 下右：P (x: 12.6..21.8, y: 13.2..22.0)
+        path(fill = fill) {
+            moveTo(12.6f, 13.2f)
+            lineTo(17.75f, 13.2f)
+            curveTo(20.15f, 13.2f, 21.7f, 14.42f, 21.7f, 16.4f)
+            curveTo(21.7f, 18.38f, 20.15f, 19.6f, 17.75f, 19.6f)
+            lineTo(15.05f, 19.6f)
+            lineTo(15.05f, 22.0f)
+            lineTo(12.6f, 22.0f)
+            close()
+            moveTo(15.05f, 15.32f)
+            lineTo(15.05f, 17.48f)
+            lineTo(17.55f, 17.48f)
+            curveTo(18.6f, 17.48f, 19.22f, 17.06f, 19.22f, 16.4f)
+            curveTo(19.22f, 15.74f, 18.6f, 15.32f, 17.55f, 15.32f)
+            close()
+        }
+    }.build()
+}
+
+/**
  * 未配置 TOTP 对角斜线矢量图标：在 TO/TP 基础上叠加斜杠与留白断口，对齐 Material LinkOff 语义
  */
 val TotpOffBadgeIcon: ImageVector by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -210,6 +289,10 @@ fun rememberTotpSnapshot(totpUri: String?): TotpCodeSnapshot? {
             snapshot = null
             return@LaunchedEffect
         }
+        if (config.isHotp) {
+            snapshot = TotpGenerator.generateHotpSnapshot(config)
+            return@LaunchedEffect
+        }
         while (true) {
             val safeNow = System.currentTimeMillis().coerceAtLeast(0L)
             snapshot = TotpGenerator.generateSnapshot(config, safeNow)
@@ -229,7 +312,7 @@ fun rememberSteppedTotpProgress(
     snapshot: TotpCodeSnapshot?,
     resetKey: Any?
 ): State<Float> {
-    val discreteTarget = if (snapshot == null || snapshot.totalPeriodSeconds <= 0) {
+    val discreteTarget = if (snapshot == null || snapshot.isHotp || snapshot.totalPeriodSeconds <= 0) {
         0f
     } else {
         (snapshot.remainingSeconds.toFloat() / snapshot.totalPeriodSeconds.toFloat()).coerceIn(0f, 1f)
@@ -239,8 +322,8 @@ fun rememberSteppedTotpProgress(
         mutableIntStateOf(snapshot?.remainingSeconds ?: -1)
     }
 
-    LaunchedEffect(resetKey, snapshot?.remainingSeconds, snapshot?.totalPeriodSeconds) {
-        if (snapshot == null) {
+    LaunchedEffect(resetKey, snapshot?.remainingSeconds, snapshot?.totalPeriodSeconds, snapshot?.isHotp) {
+        if (snapshot == null || snapshot.isHotp || snapshot.totalPeriodSeconds <= 0) {
             progressAnim.snapTo(0f)
             prevRemaining = -1
             return@LaunchedEffect
